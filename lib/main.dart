@@ -11,6 +11,7 @@ import 'package:window_manager/window_manager.dart';
 import 'build_info.dart';
 import 'config.dart';
 import 'db.dart';
+import 'gdrive.dart';
 import 'models.dart';
 import 'notifier.dart';
 import 'ui/format.dart';
@@ -92,8 +93,13 @@ Future<void> main(List<String> args) async {
   notifier.start();
   updater = Updater(onFound: _askUpdate);
   updater.restart();
-  unawaited(store.autoBackup().catchError((_) {}));
-  Timer.periodic(const Duration(hours: 1), (_) => store.autoBackup().catchError((_) {}));
+  Future<void> backups() async {
+    await store.autoBackup().catchError((_) {});
+    await gdrive.autoBackup(store).catchError((_) {});
+  }
+
+  unawaited(backups());
+  Timer.periodic(const Duration(hours: 1), (_) => backups());
 }
 
 Future<void> _askUpdate(UpdateInfo u) async {

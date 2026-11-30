@@ -6,6 +6,7 @@ import 'package:launch_at_startup/launch_at_startup.dart';
 import '../build_info.dart';
 import '../config.dart';
 import '../db.dart';
+import '../gdrive.dart';
 import '../models.dart';
 import '../updater.dart';
 
@@ -29,6 +30,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
   String _dbStatus = '';
   String _updStatus = '';
   final _scroll = ScrollController();
+  final _gId = TextEditingController(text: config.gClientId);
+  final _gSecret = TextEditingController(text: config.gClientSecret);
+  final _gFolder = TextEditingController(text: config.gFolderName);
+  String _gStatus = '';
+  bool _gBusy = false;
 
   @override
   void initState() {
@@ -39,7 +45,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
   @override
   void dispose() {
     _scroll.dispose();
-    for (final c in [_backup, _db, _updFolder, _updInterval, _overdue]) {
+    for (final c in [_backup, _db, _updFolder, _updInterval, _overdue, _gId, _gSecret, _gFolder]) {
       c.dispose();
     }
     super.dispose();
@@ -111,6 +117,112 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   ? 'Нових збірок немає'
                   : 'Знайдено: ${u.name} — запит з\'явиться за кілька секунд';
     });
+  }
+
+  Future<void> _gRun(Future<String> Function() job) async {
+    setState(() {
+      _gBusy = true;
+      _gStatus = 'Зачекайте…';
+    });
+    try {
+      final msg = await job();
+      if (mounted) setState(() => _gStatus = msg);
+    } catch (e) {
+      if (mounted) setState(() => _gStatus = 'Помилка: $e');
+    } finally {
+      if (mounted) setState(() => _gBusy = false);
+    }
+  }
+
+  Future<void> _gSaveKeys() async {
+    final folderChanged = _gFolder.text.trim() != config.gFolderName;
+    config.gClientId = _gId.text;
+    config.gClientSecret = _gSecret.text;
+    config.gFolderName = _gFolder.text;
+    if (folderChanged) config.gFolderId = '';
+    await config.save();
+  }
+
+  Widget _googleSection(TextStyle? small) {
+    final last = config.gLastBackup == 0
+        ? 'ще не було'
+        : DateTime.fromMillisecondsSinceEpoch(config.gLastBackup).toString().substring(0, 16);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (!gdrive.connected) ...[
+        TextField(
+          controller: _gId,
+          decoration: const InputDecoration(
+              labelText: 'Client ID', border: OutlineInputBorder(), isDense: true),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _gSecret,
+          obscureText: true,
+          decoration: const InputDecoration(
+              labelText: 'Client secret', border: OutlineInputBorder(), isDense: true),
+        ),
+        const SizedBox(height: 8),
+      ],
+      TextField(
+        controller: _gFolder,
+        decoration: const InputDecoration(
+          labelText: 'Назва теки на Диску',
+          helperText: 'Програма створить цю теку сама і бачитиме лише її',
+          border: OutlineInputBorder(),
+          isDense: true,
+        ),
+        onSubmitted: (_) => _gSaveKeys(),
+      ),
+      const SizedBox(height: 8),
+      if (gdrive.connected)
+        Text('Підключено: ${config.gEmail.isEmpty ? 'акаунт Google' : config.gEmail}\n'
+            'Остання копія в Диск: $last', style: small),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        if (!gdrive.connected)
+          FilledButton.icon(
+            icon: const Icon(Icons.login),
+            label: const Text('Увійти в Google'),
+            onPressed: _gBusy
+                ? null
+                : () => _gRun(() async {
+                      await _gSaveKeys();
+                      await gdrive.signIn();
+                      return 'Вхід виконано. Копії робитимуться раз на добу.';
+                    }),
+          ),
+        if (gdrive.connected) ...[
+          OutlinedButton.icon(
+            icon: const Icon(Icons.cloud_upload_outlined),
+            label: const Text('Копія в Диск зараз'),
+            onPressed: _gBusy
+                ? null
+                : () => _gRun(() async {
+                      await _gSaveKeys();
+                      final name = await gdrive.backup(store);
+                      return 'Вивантажено: $name';
+                    }),
+          ),
+          if (gdrive.folderUrl.isNotEmpty)
+            TextButton.icon(
+              icon: const Icon(Icons.folder_open),
+              label: const Text('Відкрити теку в браузері'),
+              onPressed: () => Process.start('rundll32', ['url.dll,FileProtocolHandler', gdrive.folderUrl]),
+            ),
+          TextButton(
+            onPressed: _gBusy
+                ? null
+                : () => _gRun(() async {
+                      await gdrive.signOut();
+                      return 'Вихід виконано';
+                    }),
+            child: const Text('Вийти з Google'),
+          ),
+        ],
+      ]),
+      if (_gStatus.isNotEmpty)
+        Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(_gStatus)),
+    ]);
   }
 
   Future<void> _saveOverdue(String v) async {
@@ -237,7 +349,10 @@ class _SettingsDialogState extends State<SettingsDialog> {
               const SizedBox(height: 4),
               SelectableText('Зараз відкрито: ${store.dbPath}', style: small),
 
-              _section('Резервні копії (раз на добу, зберігаються 14 останніх)'),
+              _section('Резервні копії в Google Диск (раз на добу, 14 останніх)'),
+              _googleSection(small),
+
+              _section('Резервні копії в локальну теку (раз на добу, 14 останніх)'),
               TextField(
                 controller: _backup,
                 decoration: const InputDecoration(

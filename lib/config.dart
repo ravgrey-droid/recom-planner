@@ -44,6 +44,24 @@ class Config {
   int get overdueRepeatMin => ((_data['overdue_repeat_min'] as num?) ?? 5).toInt().clamp(1, 1440);
   set overdueRepeatMin(int v) => _data['overdue_repeat_min'] = v;
 
+  // ---- Google Диск ----
+  String _s(String k) => (_data[k] as String?) ?? '';
+  String get gClientId => _s('g_client_id').trim();
+  set gClientId(String v) => _data['g_client_id'] = v.trim();
+  String get gClientSecret => _s('g_client_secret').trim();
+  set gClientSecret(String v) => _data['g_client_secret'] = v.trim();
+  String get gRefreshToken => _s('g_refresh_token');
+  set gRefreshToken(String v) => _data['g_refresh_token'] = v;
+  String get gEmail => _s('g_email');
+  set gEmail(String v) => _data['g_email'] = v;
+  String get gFolderId => _s('g_folder_id');
+  set gFolderId(String v) => _data['g_folder_id'] = v;
+  String get gFolderName =>
+      _s('g_folder_name').trim().isEmpty ? 'RECOM Планувальник — резервні копії' : _s('g_folder_name').trim();
+  set gFolderName(String v) => _data['g_folder_name'] = v.trim();
+  int get gLastBackup => ((_data['g_last_backup'] as num?) ?? 0).toInt();
+  set gLastBackup(int v) => _data['g_last_backup'] = v;
+
   /// Збірка, від якої користувач відмовився («Ні»).
   int get skippedBuild => ((_data['skipped_build'] as num?) ?? 0).toInt();
   set skippedBuild(int v) => _data['skipped_build'] = v;
