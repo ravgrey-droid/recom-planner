@@ -23,3 +23,23 @@ Future<bool> confirmComplete(BuildContext context, Task t) async {
   );
   return res ?? false;
 }
+
+/// Підтвердження перед зняттям позначки «виконано».
+Future<bool> confirmReopen(BuildContext context, Task t) async {
+  final res = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Перевести в невиконані?'),
+      content: Text(t.title),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Скасувати')),
+        FilledButton(
+          autofocus: true,
+          onPressed: () => Navigator.pop(c, true),
+          child: const Text('Так, повернути'),
+        ),
+      ],
+    ),
+  );
+  return res ?? false;
+}

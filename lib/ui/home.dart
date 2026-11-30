@@ -343,6 +343,7 @@ class _HomePageState extends State<HomePage> {
                     content: Text('Виконано. Наступного разу: ${formatDue(next, t.allDay)}')));
               }
             } else {
+              if (!await confirmReopen(context, t)) return;
               await store.reopen(t);
             }
           },

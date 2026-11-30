@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../db.dart';
 import '../models.dart';
 import 'format.dart';
+import 'memo_dialog.dart';
+import 'menu_field.dart';
 
 /// Діалог створення/редагування задачі. Повертає true, якщо збережено.
 Future<bool> showTaskDialog(BuildContext context, Store store, Task task, {bool isNew = false}) async {
@@ -131,9 +133,23 @@ class _TaskDialogState extends State<_TaskDialog> {
               const SizedBox(height: 12),
               TextField(
                 controller: _note,
-                minLines: 1,
-                maxLines: 4,
-                decoration: const InputDecoration(labelText: 'Нотатка'),
+                minLines: 3,
+                maxLines: 6,
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.newline,
+                decoration: InputDecoration(
+                  labelText: 'Нотатка',
+                  alignLabelWithHint: true,
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    tooltip: 'Відкрити у великому вікні',
+                    icon: const Icon(Icons.open_in_full),
+                    onPressed: () async {
+                      final r = await showMemoDialog(context, _title.text.trim(), _note.text);
+                      if (r != null) setState(() => _note.text = r);
+                    },
+                  ),
+                ),
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
@@ -216,25 +232,20 @@ class _TaskDialogState extends State<_TaskDialog> {
               ]),
               const SizedBox(height: 12),
               if (_date != null) ...[
-                DropdownButtonFormField<String>(
-                  key: ValueKey(_time == null),
-                  initialValue: _remindValue(),
-                  decoration: const InputDecoration(labelText: 'Нагадування'),
-                  items: [
-                    for (final e in _remindOptions().entries)
-                      DropdownMenuItem(value: e.key, child: Text(e.value)),
-                  ],
-                  onChanged: (v) => setState(() => _remind = v ?? 'none'),
+                MenuSelectField<String>(
+                  label: 'Нагадування',
+                  icon: Icons.notifications_none,
+                  value: _remindValue(),
+                  options: _remindOptions(),
+                  onChanged: (v) => setState(() => _remind = v),
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<Repeat>(
-                  initialValue: _repeat,
-                  decoration: const InputDecoration(labelText: 'Повтор'),
-                  items: [
-                    for (final e in repeatLabels.entries)
-                      DropdownMenuItem(value: e.key, child: Text(e.value)),
-                  ],
-                  onChanged: (v) => setState(() => _repeat = v ?? Repeat.none),
+                MenuSelectField<Repeat>(
+                  label: 'Повтор',
+                  icon: Icons.repeat,
+                  value: _repeat,
+                  options: repeatLabels,
+                  onChanged: (v) => setState(() => _repeat = v),
                 ),
               ],
             ],
