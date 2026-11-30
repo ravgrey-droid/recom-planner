@@ -1,0 +1,63 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Платформні файли
+        run: |
+          flutter --version
+          flutter create --project-name recom_planner --org ua.recom --platforms=windows .
+          cp assets/app.ico windows/runner/resources/app_icon.ico
+
+      - run: flutter pub get
+
+      - name: Аналіз
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - run: flutter test
+
+      - run: flutter build windows --release
+
+      - name: Архів
+        run: |
+          VER=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          ZIP="recom-planner-windows-v${VER}-build${{ github.run_number }}.zip"
+          echo "ZIP=$ZIP" >> $GITHUB_ENV
+          echo "VER=$VER" >> $GITHUB_ENV
+          cd build/windows/x64/runner/Release
+          7z a -tzip "$GITHUB_WORKSPACE/$ZIP" . > /dev/null
+          ls -la "$GITHUB_WORKSPACE/$ZIP"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recom-planner-windows
+          path: ${{ env.ZIP }}
+
+      - name: Реліз latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          awk '/^## /{n++} n==1' CHANGELOG.md > notes.md
+          echo "" >> notes.md
+          echo "Коміт: ${{ github.sha }}" >> notes.md
+          gh release create latest "$ZIP" --title "RECOM Планувальник v$VER, збірка ${{ github.run_number }}" --notes-file notes.md

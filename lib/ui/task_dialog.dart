@@ -1,0 +1,225 @@
+import 'package:flutter/material.dart';
+
+import '../db.dart';
+import '../models.dart';
+import 'format.dart';
+
+/// Діалог створення/редагування задачі. Повертає true, якщо збережено.
+Future<bool> showTaskDialog(BuildContext context, Store store, Task task, {bool isNew = false}) async {
+  final res = await showDialog<bool>(
+    context: context,
+    builder: (_) => _TaskDialog(store: store, task: task, isNew: isNew),
+  );
+  return res ?? false;
+}
+
+class _TaskDialog extends StatefulWidget {
+  final Store store;
+  final Task task;
+  final bool isNew;
+  const _TaskDialog({required this.store, required this.task, required this.isNew});
+
+  @override
+  State<_TaskDialog> createState() => _TaskDialogState();
+}
+
+class _TaskDialogState extends State<_TaskDialog> {
+  late final TextEditingController _title = TextEditingController(text: widget.task.title);
+  late final TextEditingController _note = TextEditingController(text: widget.task.note);
+  late String _spaceId = widget.task.spaceId;
+  late DateTime? _date = widget.task.due == null ? null : dayOf(widget.task.due!);
+  late TimeOfDay? _time = widget.task.due == null || widget.task.allDay
+      ? null
+      : TimeOfDay.fromDateTime(widget.task.due!);
+  late int? _remind = widget.task.remindOffset;
+  late Repeat _repeat = widget.task.repeat;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final d = await showDatePicker(
+      context: context,
+      initialDate: _date ?? now,
+      firstDate: DateTime(now.year - 1),
+      lastDate: DateTime(now.year + 10),
+    );
+    if (d != null) setState(() => _date = d);
+  }
+
+  Future<void> _pickTime() async {
+    final t = await showTimePicker(
+      context: context,
+      initialTime: _time ?? const TimeOfDay(hour: 9, minute: 0),
+    );
+    if (t != null) {
+      setState(() {
+        _time = t;
+        _date ??= dayOf(DateTime.now());
+        _remind ??= 0;
+      });
+    }
+  }
+
+  /// Для задачі без часу — лише «о 9:00 цього дня» або «за день».
+  Map<int?, String> _remindOptions() => _time != null
+      ? reminderOptions
+      : const {
+          null: 'Без нагадування',
+          0: 'О $allDayReminderHour:00 цього дня',
+          1440: 'За день, о $allDayReminderHour:00',
+        };
+
+  void _save() {
+    if (_time == null && !_remindOptions().containsKey(_remind)) _remind = 0;
+    final title = _title.text.trim();
+    if (title.isEmpty) return;
+    final t = widget.task;
+    t.title = title;
+    t.note = _note.text.trim();
+    t.spaceId = _spaceId;
+    if (_date == null) {
+      t.due = null;
+      t.allDay = false;
+    } else if (_time == null) {
+      t.due = _date;
+      t.allDay = true;
+    } else {
+      t.due = DateTime(_date!.year, _date!.month, _date!.day, _time!.hour, _time!.minute);
+      t.allDay = false;
+    }
+    t.remindOffset = t.due == null ? null : _remind;
+    t.repeat = t.due == null ? Repeat.none : _repeat;
+    t.recomputeReminder();
+    widget.store.save(t);
+    Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    return AlertDialog(
+      title: Text(widget.isNew ? 'Нова задача' : 'Задача'),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _title,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'Що зробити'),
+                onSubmitted: (_) => _save(),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _note,
+                minLines: 1,
+                maxLines: 4,
+                decoration: const InputDecoration(labelText: 'Нотатка'),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                value: _spaceId,
+                decoration: const InputDecoration(labelText: 'Простір'),
+                items: [
+                  for (final s in store.spaces)
+                    DropdownMenuItem(
+                      value: s.id,
+                      child: Row(children: [
+                        Icon(Icons.circle, size: 12, color: Color(s.color)),
+                        const SizedBox(width: 8),
+                        Text(s.name),
+                      ]),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _spaceId = v ?? _spaceId),
+              ),
+              const SizedBox(height: 16),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.event),
+                    label: Text(_date == null ? 'Без дати' : formatDue(_date!, true)),
+                    onPressed: _pickDate,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.schedule),
+                    label: Text(_time == null ? 'Без часу' : _time!.format(context)),
+                    onPressed: _pickTime,
+                  ),
+                ),
+                if (_date != null)
+                  IconButton(
+                    tooltip: 'Прибрати дату',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => setState(() {
+                      _date = null;
+                      _time = null;
+                    }),
+                  ),
+              ]),
+              const SizedBox(height: 8),
+              Wrap(spacing: 6, children: [
+                ActionChip(
+                  label: const Text('Сьогодні'),
+                  onPressed: () => setState(() => _date = dayOf(DateTime.now())),
+                ),
+                ActionChip(
+                  label: const Text('Завтра'),
+                  onPressed: () => setState(
+                      () => _date = dayOf(DateTime.now().add(const Duration(days: 1)))),
+                ),
+                ActionChip(
+                  label: const Text('Через годину'),
+                  onPressed: () => setState(() {
+                    final d = DateTime.now().add(const Duration(hours: 1));
+                    _date = dayOf(d);
+                    _time = TimeOfDay(hour: d.hour, minute: d.minute);
+                    _remind ??= 0;
+                  }),
+                ),
+              ]),
+              const SizedBox(height: 12),
+              if (_date != null) ...[
+                DropdownButtonFormField<int?>(
+                  value: _remindOptions().containsKey(_remind) ? _remind : 0,
+                  decoration: const InputDecoration(labelText: 'Нагадування'),
+                  items: [
+                    for (final e in _remindOptions().entries)
+                      DropdownMenuItem(value: e.key, child: Text(e.value)),
+                  ],
+                  onChanged: (v) => setState(() => _remind = v),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<Repeat>(
+                  value: _repeat,
+                  decoration: const InputDecoration(labelText: 'Повтор'),
+                  items: [
+                    for (final e in repeatLabels.entries)
+                      DropdownMenuItem(value: e.key, child: Text(e.value)),
+                  ],
+                  onChanged: (v) => setState(() => _repeat = v ?? Repeat.none),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Скасувати')),
+        FilledButton(onPressed: _save, child: const Text('Зберегти')),
+      ],
+    );
+  }
+}

@@ -1,0 +1,33 @@
+name: recom_planner
+description: RECOM Планувальник — задачі для дому, роботи, родини й команди з нагадуваннями.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: any
+  path: any
+  path_provider: any
+  sqflite_common_ffi: any
+  sqlite3_flutter_libs: any
+  uuid: any
+  window_manager: any
+  tray_manager: any
+  local_notifier: any
+  launch_at_startup: any
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/tray.ico
+    - assets/icon.png
