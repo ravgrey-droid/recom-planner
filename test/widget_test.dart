@@ -17,4 +17,22 @@ void main() {
     expect(next.isAfter(now), true);
     expect(next.hour, 10);
   });
+
+  test('етапи нагадувань: показується лише останній пропущений', () {
+    final now = DateTime(2026, 12, 1, 17, 40);
+    final t = Task(
+      id: '2',
+      spaceId: 'personal',
+      title: 'Starlink',
+      due: DateTime(2026, 12, 1, 18, 0),
+      stages: List.of(defaultStages),
+      createdAt: now,
+      updatedAt: now,
+    );
+    expect(t.pendingFire(now), DateTime(2026, 12, 1, 17, 30));
+    t.notifiedAt = now;
+    expect(t.pendingFire(now), null);
+    expect(t.pendingFire(DateTime(2026, 12, 1, 17, 46)), DateTime(2026, 12, 1, 17, 45));
+    expect(t.nextFire(now), DateTime(2026, 12, 1, 17, 45));
+  });
 }

@@ -6,6 +6,7 @@ import 'package:launch_at_startup/launch_at_startup.dart';
 
 import '../db.dart';
 import '../models.dart';
+import 'confirm.dart';
 import 'format.dart';
 import 'task_dialog.dart';
 
@@ -264,9 +265,10 @@ class _HomePageState extends State<HomePage> {
       sub.add(Text(formatDue(t.due!, t.allDay),
           style: TextStyle(color: overdue ? Colors.red.shade700 : null)));
     }
-    if (t.remindAt != null && !t.done) {
+    final nextFire = t.nextFire(DateTime.now());
+    if (nextFire != null) {
       sub.add(Tooltip(
-        message: 'Нагадування: ${formatDue(t.remindAt!, false)}',
+        message: 'Наступне нагадування: ${formatDue(nextFire, false)}',
         child: const Icon(Icons.notifications_none, size: 16),
       ));
     }
@@ -299,6 +301,7 @@ class _HomePageState extends State<HomePage> {
           shape: const CircleBorder(),
           onChanged: (v) async {
             if (v == true) {
+              if (!await confirmComplete(context, t)) return;
               final next = await store.complete(t);
               if (next != null && context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(

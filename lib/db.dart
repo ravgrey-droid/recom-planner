@@ -25,7 +25,14 @@ class Store extends ChangeNotifier {
     _db = await databaseFactoryFfi.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
-        version: 1,
+        version: 2,
+        onUpgrade: (db, oldV, newV) async {
+          if (oldV < 2) {
+            await db.execute('ALTER TABLE tasks ADD COLUMN remind_stages TEXT');
+            await db.execute(
+                'UPDATE tasks SET remind_stages = CAST(remind_offset AS TEXT) WHERE remind_offset IS NOT NULL');
+          }
+        },
         onCreate: (db, v) async {
           await db.execute('''
             CREATE TABLE spaces(
@@ -45,6 +52,7 @@ class Store extends ChangeNotifier {
               due INTEGER,
               all_day INTEGER NOT NULL DEFAULT 0,
               remind_offset INTEGER,
+              remind_stages TEXT,
               remind_at INTEGER,
               notified_at INTEGER,
               repeat TEXT NOT NULL DEFAULT 'none',
@@ -135,17 +143,12 @@ class Store extends ChangeNotifier {
 
   /// Перенести задачу на нову дату/час.
   Future<void> reschedule(Task t, DateTime due, {bool? allDay}) async {
+    final hadDue = t.due != null;
     t.due = due;
     if (allDay != null) t.allDay = allDay;
-    t.remindOffset ??= 0; // перенесена задача з часом — нагадаємо в цей час
+    // задача без дати отримала дату — вмикаємо нагадування за замовчуванням
+    if (!hadDue && t.stages.isEmpty) t.stages = t.allDay ? [0] : List.of(defaultStages);
     t.recomputeReminder();
-    await save(t);
-  }
-
-  /// Відкласти лише нагадування (дата задачі не змінюється).
-  Future<void> snooze(Task t, Duration d) async {
-    t.remindAt = DateTime.now().add(d);
-    t.notifiedAt = null;
     await save(t);
   }
 
@@ -161,22 +164,17 @@ class Store extends ChangeNotifier {
     await save(t);
   }
 
-  /// Задачі, для яких настав час нагадування і ще не показано сповіщення.
-  List<Task> dueReminders(DateTime now) => tasks
-      .where((t) =>
-          !t.done &&
-          !t.deleted &&
-          t.remindAt != null &&
-          !t.remindAt!.isAfter(now) &&
-          (t.notifiedAt == null || t.notifiedAt!.isBefore(t.remindAt!)))
-      .toList();
+  /// Задачі, для яких настав час нагадування і воно ще не показане.
+  List<Task> dueReminders(DateTime now) =>
+      tasks.where((t) => t.pendingFire(now) != null).toList();
 
   /// Найближче майбутнє нагадування (для підказки в треї).
-  Task? nextReminder(DateTime now) {
-    Task? best;
+  (Task, DateTime)? nextReminder(DateTime now) {
+    (Task, DateTime)? best;
     for (final t in tasks) {
-      if (t.done || t.remindAt == null || !t.remindAt!.isAfter(now)) continue;
-      if (best == null || t.remindAt!.isBefore(best.remindAt!)) best = t;
+      final f = t.nextFire(now);
+      if (f == null) continue;
+      if (best == null || f.isBefore(best.$2)) best = (t, f);
     }
     return best;
   }

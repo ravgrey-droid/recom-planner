@@ -31,7 +31,9 @@ class _TaskDialogState extends State<_TaskDialog> {
   late TimeOfDay? _time = widget.task.due == null || widget.task.allDay
       ? null
       : TimeOfDay.fromDateTime(widget.task.due!);
-  late int? _remind = widget.task.remindOffset;
+  late String _remind = widget.isNew || (widget.task.due == null && widget.task.stages.isEmpty)
+      ? 'stages'
+      : keyForStages(widget.task.stages);
   late Repeat _repeat = widget.task.repeat;
 
   @override
@@ -59,24 +61,30 @@ class _TaskDialogState extends State<_TaskDialog> {
     );
     if (t != null) {
       setState(() {
+        if (_time == null && _remind != 'none') _remind = 'stages';
         _time = t;
         _date ??= dayOf(DateTime.now());
-        _remind ??= 0;
       });
     }
   }
 
   /// Для задачі без часу — лише «о 9:00 цього дня» або «за день».
-  Map<int?, String> _remindOptions() => _time != null
-      ? reminderOptions
+  Map<String, String> _remindOptions() => _time != null
+      ? timedReminderOptions
       : const {
-          null: 'Без нагадування',
-          0: 'О $allDayReminderHour:00 цього дня',
-          1440: 'За день, о $allDayReminderHour:00',
+          'none': 'Без нагадування',
+          '0': 'О $allDayReminderHour:00 цього дня',
+          '1440': 'За день, о $allDayReminderHour:00',
         };
 
+  String _remindValue() {
+    final o = _remindOptions();
+    if (o.containsKey(_remind)) return _remind;
+    return _time == null ? '0' : 'stages';
+  }
+
   void _save() {
-    if (_time == null && !_remindOptions().containsKey(_remind)) _remind = 0;
+    _remind = _remindValue();
     final title = _title.text.trim();
     if (title.isEmpty) return;
     final t = widget.task;
@@ -93,7 +101,7 @@ class _TaskDialogState extends State<_TaskDialog> {
       t.due = DateTime(_date!.year, _date!.month, _date!.day, _time!.hour, _time!.minute);
       t.allDay = false;
     }
-    t.remindOffset = t.due == null ? null : _remind;
+    t.stages = t.due == null ? [] : stagesForKey(_remind);
     t.repeat = t.due == null ? Repeat.none : _repeat;
     t.recomputeReminder();
     widget.store.save(t);
@@ -127,7 +135,7 @@ class _TaskDialogState extends State<_TaskDialog> {
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
-                value: _spaceId,
+                initialValue: _spaceId,
                 decoration: const InputDecoration(labelText: 'Простір'),
                 items: [
                   for (final s in store.spaces)
@@ -184,26 +192,27 @@ class _TaskDialogState extends State<_TaskDialog> {
                   label: const Text('Через годину'),
                   onPressed: () => setState(() {
                     final d = DateTime.now().add(const Duration(hours: 1));
+                    if (_time == null && _remind != 'none') _remind = 'stages';
                     _date = dayOf(d);
                     _time = TimeOfDay(hour: d.hour, minute: d.minute);
-                    _remind ??= 0;
                   }),
                 ),
               ]),
               const SizedBox(height: 12),
               if (_date != null) ...[
-                DropdownButtonFormField<int?>(
-                  value: _remindOptions().containsKey(_remind) ? _remind : 0,
+                DropdownButtonFormField<String>(
+                  key: ValueKey(_time == null),
+                  initialValue: _remindValue(),
                   decoration: const InputDecoration(labelText: 'Нагадування'),
                   items: [
                     for (final e in _remindOptions().entries)
                       DropdownMenuItem(value: e.key, child: Text(e.value)),
                   ],
-                  onChanged: (v) => setState(() => _remind = v),
+                  onChanged: (v) => setState(() => _remind = v ?? 'none'),
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<Repeat>(
-                  value: _repeat,
+                  initialValue: _repeat,
                   decoration: const InputDecoration(labelText: 'Повтор'),
                   items: [
                     for (final e in repeatLabels.entries)

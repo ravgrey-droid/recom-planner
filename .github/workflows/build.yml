@@ -15,7 +15,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: subosito/flutter-action@v2
         with:
@@ -29,13 +29,6 @@ jobs:
           cp assets/app.ico windows/runner/resources/app_icon.ico
 
       - run: flutter pub get
-
-      - name: Версії пакетів
-        run: |
-          flutter pub deps --style=compact | grep -E "window_manager|tray_manager|menu_base|local_notifier|launch_at_startup|sqflite|sqlite3|screen_retriever|uuid|win32" || true
-          for p in window_manager tray_manager local_notifier launch_at_startup sqflite_common_ffi sqlite3_flutter_libs; do
-            echo "$p latest: $(curl -s https://pub.dev/api/packages/$p | jq -r .latest.version)"
-          done
 
       - name: Аналіз
         run: flutter analyze --no-fatal-infos --no-fatal-warnings

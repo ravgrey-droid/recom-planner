@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
@@ -12,12 +13,15 @@ import 'db.dart';
 import 'notifier.dart';
 import 'ui/format.dart';
 import 'ui/home.dart';
+import 'ui/reminder_dialog.dart';
 
 const appTitle = 'RECOM Планувальник';
 const _instancePort = 47831; // локальний порт: лише один екземпляр програми
 
 final openTask = ValueNotifier<String?>(null);
 final quickAdd = ValueNotifier<int>(0);
+final navKey = GlobalKey<NavigatorState>();
+late final AlertCenter alerts;
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -69,15 +73,13 @@ Future<void> main(List<String> args) async {
     args: ['--hidden'],
   );
 
-  final notifier = Notifier(store, onOpen: (id) {
-    showWindow();
-    openTask.value = id;
-  });
+  alerts = AlertCenter(store);
+  final notifier = Notifier(store, onAlert: alerts.push);
 
   runApp(PlannerApp(store: store));
 
   await Tray.init(store);
-  await notifier.start();
+  notifier.start();
   unawaited(store.autoBackup().catchError((_) {}));
   Timer.periodic(const Duration(hours: 1), (_) => store.autoBackup().catchError((_) {}));
 }
@@ -120,6 +122,7 @@ class _PlannerAppState extends State<PlannerApp> with WindowListener {
     return MaterialApp(
       title: appTitle,
       debugShowCheckedModeBanner: false,
+      navigatorKey: navKey,
       locale: const Locale('uk'),
       supportedLocales: const [Locale('uk'), Locale('en')],
       localizationsDelegates: const [
@@ -134,6 +137,52 @@ class _PlannerAppState extends State<PlannerApp> with WindowListener {
           useMaterial3: true),
       home: HomePage(store: widget.store, openTask: openTask, quickAdd: quickAdd),
     );
+  }
+}
+
+/// Показує нагадування по черзі у вікні поверх усіх інших, потім повертає вікно як було.
+class AlertCenter {
+  final Store store;
+  final List<String> _queue = [];
+  bool _busy = false;
+  AlertCenter(this.store);
+
+  void push(String taskId) {
+    if (!_queue.contains(taskId)) _queue.add(taskId);
+    _pump();
+  }
+
+  Future<void> _pump() async {
+    if (_busy || _queue.isEmpty) return;
+    _busy = true;
+    try {
+      final wasVisible = await windowManager.isVisible();
+      final wasMinimized = await windowManager.isMinimized();
+      if (wasMinimized) await windowManager.restore();
+      await windowManager.show();
+      await windowManager.setAlwaysOnTop(true);
+      await windowManager.focus();
+      while (_queue.isNotEmpty) {
+        final t = store.taskById(_queue.removeAt(0));
+        final ctx = navKey.currentState?.overlay?.context;
+        if (t == null || t.done || ctx == null || !ctx.mounted) continue;
+        SystemSound.play(SystemSoundType.alert);
+        await showDialog<void>(
+          context: ctx,
+          barrierDismissible: false,
+          builder: (_) => ReminderDialog(store: store, task: t),
+        );
+      }
+      await windowManager.setAlwaysOnTop(false);
+      if (!wasVisible) {
+        await windowManager.hide();
+      } else if (wasMinimized) {
+        await windowManager.minimize();
+      }
+    } finally {
+      _busy = false;
+    }
+    if (_queue.isNotEmpty) _pump();
   }
 }
 
@@ -156,7 +205,7 @@ class Tray with TrayListener {
     final next = _store.nextReminder(now);
     final tip = next == null
         ? appTitle
-        : '$appTitle\nДалі: ${next.title} — ${formatDue(next.remindAt!, false)}';
+        : '$appTitle\nДалі: ${next.$1.title} — ${formatDue(next.$2, false)}';
     await trayManager.setToolTip(tip.length > 120 ? tip.substring(0, 120) : tip);
     await trayManager.setContextMenu(Menu(items: [
       MenuItem(key: 'show', label: 'Відкрити'),

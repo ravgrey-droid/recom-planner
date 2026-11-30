@@ -28,17 +28,32 @@ const repeatLabels = {
   Repeat.yearly: 'Щороку',
 };
 
-/// Варіанти «нагадати за N хвилин до». null — без нагадування.
-const reminderOptions = <int?, String>{
-  null: 'Без нагадування',
-  0: 'У час задачі',
-  5: 'За 5 хв',
-  15: 'За 15 хв',
-  30: 'За 30 хв',
-  60: 'За 1 год',
-  180: 'За 3 год',
-  1440: 'За 1 день',
+/// Етапи нагадувань за замовчуванням: за 1 год, 30, 15, 5 хв і в час задачі.
+const defaultStages = [60, 30, 15, 5, 0];
+
+/// Варіанти нагадування для задачі з часом (ключ → етапи у хвилинах до задачі).
+const timedReminderOptions = <String, String>{
+  'none': 'Без нагадування',
+  'stages': 'За 1 год, 30, 15, 5 хв і в час',
+  '0': 'Лише в час задачі',
+  '5': 'Лише за 5 хв',
+  '15': 'Лише за 15 хв',
+  '30': 'Лише за 30 хв',
+  '60': 'Лише за 1 год',
+  '1440': 'Лише за 1 день',
 };
+
+List<int> stagesForKey(String key) => switch (key) {
+      'none' => <int>[],
+      'stages' => List.of(defaultStages),
+      _ => [int.parse(key)],
+    };
+
+String keyForStages(List<int> s) {
+  if (s.isEmpty) return 'none';
+  if (s.length == 1) return '${s.first}';
+  return 'stages';
+}
 
 /// Для задач без часу нагадування рахується від цієї години дня.
 const allDayReminderHour = 9;
@@ -50,8 +65,8 @@ class Task {
   String note;
   DateTime? due; // локальний час
   bool allDay; // true — задача на день без конкретного часу
-  int? remindOffset; // хвилин до due; null — без нагадування
-  DateTime? remindAt; // коли показати сповіщення (з урахуванням відкладення)
+  List<int> stages; // за скільки хвилин до due нагадувати; порожньо — без нагадувань
+  DateTime? remindAt; // наступне нагадування (для підказки й індексу)
   DateTime? notifiedAt;
   Repeat repeat;
   bool done;
@@ -67,7 +82,7 @@ class Task {
     this.note = '',
     this.due,
     this.allDay = false,
-    this.remindOffset,
+    List<int>? stages,
     this.remindAt,
     this.notifiedAt,
     this.repeat = Repeat.none,
@@ -76,21 +91,47 @@ class Task {
     required this.createdAt,
     required this.updatedAt,
     this.deleted = false,
-  });
+  }) : stages = stages ?? [];
 
-  /// Перерахувати час нагадування після зміни дати чи налаштувань.
+  /// Усі моменти нагадувань, за зростанням.
+  List<DateTime> fireTimes() {
+    if (due == null || stages.isEmpty) return [];
+    final out = <DateTime>{};
+    for (final st in stages) {
+      if (allDay) {
+        final base = DateTime(due!.year, due!.month, due!.day, allDayReminderHour);
+        out.add(st >= 1440 ? base.subtract(Duration(days: st ~/ 1440)) : base);
+      } else {
+        out.add(due!.subtract(Duration(minutes: st)));
+      }
+    }
+    return out.toList()..sort();
+  }
+
+  /// Нагадування, яке настало і ще не показане (якщо кілька пропущено — лише останнє).
+  DateTime? pendingFire(DateTime now) {
+    if (done || deleted) return null;
+    DateTime? last;
+    for (final f in fireTimes()) {
+      if (!f.isAfter(now)) last = f;
+    }
+    if (last == null) return null;
+    if (notifiedAt != null && !notifiedAt!.isBefore(last)) return null;
+    return last;
+  }
+
+  DateTime? nextFire(DateTime now) {
+    if (done || deleted) return null;
+    for (final f in fireTimes()) {
+      if (f.isAfter(now)) return f;
+    }
+    return null;
+  }
+
+  /// Перерахувати після зміни дати чи налаштувань нагадувань.
   void recomputeReminder() {
     notifiedAt = null;
-    if (due == null || remindOffset == null) {
-      remindAt = null;
-      return;
-    }
-    final base = allDay
-        ? DateTime(due!.year, due!.month, due!.day, allDayReminderHour)
-        : due!;
-    remindAt = allDay && remindOffset! < 1440
-        ? base // для задач на день — просто о 9:00
-        : base.subtract(Duration(minutes: remindOffset!));
+    remindAt = nextFire(DateTime.now());
   }
 
   /// Наступна дата для повторюваної задачі.
@@ -144,7 +185,8 @@ class Task {
         'note': note,
         'due': due?.millisecondsSinceEpoch,
         'all_day': allDay ? 1 : 0,
-        'remind_offset': remindOffset,
+        'remind_offset': null,
+        'remind_stages': stages.join(','),
         'remind_at': remindAt?.millisecondsSinceEpoch,
         'notified_at': notifiedAt?.millisecondsSinceEpoch,
         'repeat': repeat.name,
@@ -168,7 +210,7 @@ class Task {
       note: (r['note'] as String?) ?? '',
       due: t('due'),
       allDay: (r['all_day'] as int? ?? 0) == 1,
-      remindOffset: r['remind_offset'] as int?,
+      stages: _parseStages(r['remind_stages'] as String?, r['remind_offset'] as int?),
       remindAt: t('remind_at'),
       notifiedAt: t('notified_at'),
       repeat: Repeat.values.firstWhere((e) => e.name == r['repeat'], orElse: () => Repeat.none),
@@ -178,5 +220,10 @@ class Task {
       updatedAt: t('updated_at')!,
       deleted: (r['deleted'] as int? ?? 0) == 1,
     );
+  }
+
+  static List<int> _parseStages(String? s, int? legacy) {
+    if (s == null) return legacy == null ? [] : [legacy];
+    return s.split(',').map((e) => int.tryParse(e.trim())).whereType<int>().toList();
   }
 }
