@@ -28,6 +28,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
   String _backupStatus = '';
   String _dbStatus = '';
   String _updStatus = '';
+  final _scroll = ScrollController();
 
   @override
   void initState() {
@@ -37,6 +38,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
 
   @override
   void dispose() {
+    _scroll.dispose();
     for (final c in [_backup, _db, _updFolder, _updInterval, _overdue]) {
       c.dispose();
     }
@@ -131,7 +133,12 @@ class _SettingsDialogState extends State<SettingsDialog> {
       title: const Text('Налаштування'),
       content: SizedBox(
         width: 600,
-        child: SingleChildScrollView(
+        child: Scrollbar(
+          controller: _scroll,
+          thumbVisibility: true,
+          child: SingleChildScrollView(
+          controller: _scroll,
+          padding: const EdgeInsets.only(right: 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -146,6 +153,41 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   setState(() => _autostart = v);
                 },
               ),
+
+              _section('Оновлення'),
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: _updFolder,
+                    decoration: const InputDecoration(
+                      labelText: 'Тека з оновленнями, напр. G:\\Мій диск\\RECOM\\updates',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 90,
+                  child: TextField(
+                    controller: _updInterval,
+                    textAlign: TextAlign.center,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                        labelText: 'кожні, с', border: OutlineInputBorder(), isDense: true),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 6),
+              Text('Покладіть у теку архів recom-planner-windows-vX.Y.Z-buildN.zip з релізу — '
+                  'програма запропонує оновитися.', style: small),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.save_outlined),
+                label: const Text('Зберегти і перевірити'),
+                onPressed: _saveUpdates,
+              ),
+              if (_updStatus.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_updStatus)),
 
               _section('Нагадування'),
               Row(children: [
@@ -214,46 +256,12 @@ class _SettingsDialogState extends State<SettingsDialog> {
               if (_backupStatus.isNotEmpty)
                 Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(_backupStatus)),
 
-              _section('Оновлення'),
-              Row(children: [
-                Expanded(
-                  child: TextField(
-                    controller: _updFolder,
-                    decoration: const InputDecoration(
-                      labelText: 'Тека з оновленнями, напр. G:\\Мій диск\\RECOM\\updates',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 90,
-                  child: TextField(
-                    controller: _updInterval,
-                    textAlign: TextAlign.center,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                        labelText: 'кожні, с', border: OutlineInputBorder(), isDense: true),
-                  ),
-                ),
-              ]),
-              const SizedBox(height: 6),
-              Text('Покладіть у теку архів recom-planner-windows-vX.Y.Z-buildN.zip з релізу — '
-                  'програма запропонує оновитися.', style: small),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.save_outlined),
-                label: const Text('Зберегти і перевірити'),
-                onPressed: _saveUpdates,
-              ),
-              if (_updStatus.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_updStatus)),
-
               const Divider(height: 32),
               SelectableText('Версія $appVersion, збірка $appBuild\nНалаштування: ${config.configPath}',
                   style: small),
             ],
           ),
+        ),
         ),
       ),
       actions: [
