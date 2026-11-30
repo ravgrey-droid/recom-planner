@@ -25,12 +25,16 @@ class Store extends ChangeNotifier {
     _db = await databaseFactoryFfi.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
-        version: 2,
+        version: 3,
         onUpgrade: (db, oldV, newV) async {
           if (oldV < 2) {
             await db.execute('ALTER TABLE tasks ADD COLUMN remind_stages TEXT');
             await db.execute(
                 'UPDATE tasks SET remind_stages = CAST(remind_offset AS TEXT) WHERE remind_offset IS NOT NULL');
+          }
+          if (oldV < 3) {
+            await db.execute('ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 0');
+            await db.execute('ALTER TABLE tasks ADD COLUMN snooze_until INTEGER');
           }
         },
         onCreate: (db, v) async {
@@ -53,6 +57,8 @@ class Store extends ChangeNotifier {
               all_day INTEGER NOT NULL DEFAULT 0,
               remind_offset INTEGER,
               remind_stages TEXT,
+              priority INTEGER NOT NULL DEFAULT 0,
+              snooze_until INTEGER,
               remind_at INTEGER,
               notified_at INTEGER,
               repeat TEXT NOT NULL DEFAULT 'none',
@@ -149,6 +155,12 @@ class Store extends ChangeNotifier {
     // задача без дати отримала дату — вмикаємо нагадування за замовчуванням
     if (!hadDue && t.stages.isEmpty) t.stages = t.allDay ? [0] : List.of(defaultStages);
     t.recomputeReminder();
+    await save(t);
+  }
+
+  /// «Відкласти»: не нагадувати до вказаного моменту (дата задачі не змінюється).
+  Future<void> snooze(Task t, Duration d) async {
+    t.snoozeUntil = DateTime.now().add(d);
     await save(t);
   }
 

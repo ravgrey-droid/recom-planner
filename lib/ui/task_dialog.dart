@@ -35,6 +35,7 @@ class _TaskDialogState extends State<_TaskDialog> {
       ? 'stages'
       : keyForStages(widget.task.stages);
   late Repeat _repeat = widget.task.repeat;
+  late Priority _priority = widget.task.priority;
 
   @override
   void dispose() {
@@ -91,6 +92,7 @@ class _TaskDialogState extends State<_TaskDialog> {
     t.title = title;
     t.note = _note.text.trim();
     t.spaceId = _spaceId;
+    t.priority = _priority;
     if (_date == null) {
       t.due = null;
       t.allDay = false;
@@ -114,7 +116,7 @@ class _TaskDialogState extends State<_TaskDialog> {
     return AlertDialog(
       title: Text(widget.isNew ? 'Нова задача' : 'Задача'),
       content: SizedBox(
-        width: 460,
+        width: 560,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -149,6 +151,20 @@ class _TaskDialogState extends State<_TaskDialog> {
                     ),
                 ],
                 onChanged: (v) => setState(() => _spaceId = v ?? _spaceId),
+              ),
+              const SizedBox(height: 12),
+              SegmentedButton<Priority>(
+                segments: [
+                  for (final p in Priority.values)
+                    ButtonSegment(
+                      value: p,
+                      label: Text(priorityLabels[p]!),
+                      icon: Icon(Icons.flag, color: Color(priorityColors[p]!)),
+                    ),
+                ],
+                selected: {_priority},
+                showSelectedIcon: false,
+                onSelectionChanged: (v) => setState(() => _priority = v.first),
               ),
               const SizedBox(height: 16),
               Row(children: [

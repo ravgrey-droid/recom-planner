@@ -8,6 +8,7 @@ import '../db.dart';
 import '../models.dart';
 import 'confirm.dart';
 import 'format.dart';
+import 'postpone.dart';
 import 'task_dialog.dart';
 
 class HomePage extends StatefulWidget {
@@ -165,13 +166,17 @@ class _HomePageState extends State<HomePage> {
     final visible = store.tasks.where((t) => _space == null || t.spaceId == _space).toList();
     final open = visible.where((t) => !t.done).toList()
       ..sort((a, b) {
-        if (a.due == null && b.due == null) return a.createdAt.compareTo(b.createdAt);
+        if (a.due == null && b.due == null) {
+          final p = b.priority.index - a.priority.index;
+          return p != 0 ? p : a.createdAt.compareTo(b.createdAt);
+        }
         if (a.due == null) return 1;
         if (b.due == null) return -1;
         final c = a.due!.compareTo(b.due!);
         if (c != 0) return c;
-        // у межах дня задачі «на день» — після задач з часом
-        return (a.allDay ? 1 : 0) - (b.allDay ? 1 : 0);
+        // у межах дня задачі «на день» — після задач з часом; далі — важливіші вище
+        final d = (a.allDay ? 1 : 0) - (b.allDay ? 1 : 0);
+        return d != 0 ? d : b.priority.index - a.priority.index;
       });
     bool overdue(Task t) =>
         t.due != null && (t.allDay ? t.due!.isBefore(today) : t.due!.isBefore(now));
@@ -261,12 +266,32 @@ class _HomePageState extends State<HomePage> {
   Widget _tile(BuildContext context, Task t, {bool overdue = false}) {
     final space = store.spaceById(t.spaceId);
     final sub = <Widget>[];
+    final pColor = Color(priorityColors[t.priority]!);
+    if (!t.done) {
+      sub.add(Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: pColor.withAlpha(40),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Text(priorityLabels[t.priority]!,
+            style: TextStyle(color: pColor, fontWeight: FontWeight.w600)),
+      ));
+    }
     if (t.due != null) {
       sub.add(Text(formatDue(t.due!, t.allDay),
           style: TextStyle(color: overdue ? Colors.red.shade700 : null)));
     }
-    final nextFire = t.nextFire(DateTime.now());
-    if (nextFire != null) {
+    final now = DateTime.now();
+    if (t.snoozeUntil != null && t.snoozeUntil!.isAfter(now) && !t.done) {
+      sub.add(Row(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.snooze, size: 16),
+        const SizedBox(width: 2),
+        Text('до ${formatTime(t.snoozeUntil!)}'),
+      ]));
+    }
+    final nextFire = t.nextFire(now);
+    if (nextFire != null && t.stages.isNotEmpty) {
       sub.add(Tooltip(
         message: 'Наступне нагадування: ${formatDue(nextFire, false)}',
         child: const Icon(Icons.notifications_none, size: 16),
@@ -291,11 +316,23 @@ class _HomePageState extends State<HomePage> {
       ));
     }
 
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Card(
       elevation: 0,
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      clipBehavior: Clip.antiAlias,
+      color: overdue
+          ? (dark ? const Color(0xFF4A1F1F) : const Color(0xFFFFE3E3))
+          : Theme.of(context).colorScheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: overdue ? BorderSide(color: Colors.red.shade300) : BorderSide.none,
+      ),
       margin: const EdgeInsets.symmetric(vertical: 3),
-      child: ListTile(
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(left: BorderSide(color: t.done ? Colors.transparent : pColor, width: 5)),
+        ),
+        child: ListTile(
         leading: Checkbox(
           value: t.done,
           shape: const CircleBorder(),
@@ -328,48 +365,14 @@ class _HomePageState extends State<HomePage> {
               ),
         onTap: () => showTaskDialog(context, store, t),
         trailing: t.done ? null : _postponeMenu(context, t),
+        ),
       ),
     );
   }
 
   Widget _postponeMenu(BuildContext context, Task t) {
-    final now = DateTime.now();
-    final today = dayOf(now);
-    DateTime at(DateTime day, int h, [int m = 0]) => DateTime(day.year, day.month, day.day, h, m);
-    // Наступний понеділок
-    final monday = today.add(Duration(days: (8 - today.weekday) % 7 == 0 ? 7 : (8 - today.weekday) % 7));
-    final keepHour = t.due != null && !t.allDay ? t.due!.hour : 9;
-    final keepMin = t.due != null && !t.allDay ? t.due!.minute : 0;
-
-    final options = <String, Future<void> Function()>{
-      '+1 година': () => store.reschedule(t, now.add(const Duration(hours: 1)), allDay: false),
-      '+3 години': () => store.reschedule(t, now.add(const Duration(hours: 3)), allDay: false),
-      'Сьогодні ввечері (19:00)': () => store.reschedule(t, at(today, 19), allDay: false),
-      'Завтра': () => store.reschedule(
-          t, t.allDay || t.due == null ? today.add(const Duration(days: 1)) : at(today.add(const Duration(days: 1)), keepHour, keepMin)),
-      'Завтра о 9:00': () =>
-          store.reschedule(t, at(today.add(const Duration(days: 1)), 9), allDay: false),
-      'Наступного понеділка': () => store.reschedule(t, at(monday, keepHour, keepMin),
-          allDay: t.allDay || t.due == null),
-      'Вибрати дату…': () async {
-        final d = await showDatePicker(
-          context: context,
-          initialDate: t.due ?? today,
-          firstDate: DateTime(now.year - 1),
-          lastDate: DateTime(now.year + 10),
-        );
-        if (d == null || !context.mounted) return;
-        final tm = await showTimePicker(
-          context: context,
-          initialTime: TimeOfDay(hour: keepHour, minute: keepMin),
-          helpText: 'Час (Скасувати — без часу)',
-        );
-        if (tm == null) {
-          await store.reschedule(t, d, allDay: true);
-        } else {
-          await store.reschedule(t, at(d, tm.hour, tm.minute), allDay: false);
-        }
-      },
+    final opts = <String, Future<void> Function()>{
+      for (final o in rescheduleOptions(context, store, t)) o.label: o.run!,
       'Прибрати дату': () async {
         t.due = null;
         t.allDay = false;
@@ -378,6 +381,7 @@ class _HomePageState extends State<HomePage> {
         await store.save(t);
       },
     };
+    final options = opts;
 
     return PopupMenuButton<String>(
       tooltip: 'Перенести / дії',

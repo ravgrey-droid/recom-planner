@@ -4,6 +4,7 @@ import '../db.dart';
 import '../models.dart';
 import 'confirm.dart';
 import 'format.dart';
+import 'postpone.dart';
 
 /// Вікно-нагадування: показується поверх усіх вікон.
 class ReminderDialog extends StatelessWidget {
@@ -30,8 +31,11 @@ class ReminderDialog extends StatelessWidget {
     final space = store.spaceById(task.spaceId);
     final scheme = Theme.of(context).colorScheme;
     final status = _status(DateTime.now());
-    final late = status.startsWith('Прострочено') || status == 'Час настав';
+    final late = task.isOverdue(DateTime.now()) || status == 'Час настав';
+    final pColor = Color(priorityColors[task.priority]!);
     return AlertDialog(
+      backgroundColor: late ? (Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFF4A1F1F) : const Color(0xFFFFEDED)) : null,
       icon: Icon(Icons.notifications_active, size: 40, color: late ? Colors.red : scheme.primary),
       title: Text(task.title, textAlign: TextAlign.center),
       content: SizedBox(
@@ -42,6 +46,14 @@ class ReminderDialog extends StatelessWidget {
                 style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                     color: late ? Colors.red.shade700 : scheme.primary,
                     fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+                color: pColor.withAlpha(40), borderRadius: BorderRadius.circular(4)),
+            child: Text(priorityLabels[task.priority]!,
+                style: TextStyle(color: pColor, fontWeight: FontWeight.w600)),
+          ),
           const SizedBox(height: 8),
           if (task.due != null) Text(formatDue(task.due!, task.allDay)),
           if (space != null)
@@ -62,6 +74,7 @@ class ReminderDialog extends StatelessWidget {
       ),
       actionsAlignment: MainAxisAlignment.center,
       actions: [
+        PostponeButton(store: store, task: task, onDone: () => Navigator.pop(context)),
         OutlinedButton.icon(
           icon: const Icon(Icons.check),
           label: const Text('Виконати'),

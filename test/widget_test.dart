@@ -35,4 +35,23 @@ void main() {
     expect(t.pendingFire(DateTime(2026, 12, 1, 17, 46)), DateTime(2026, 12, 1, 17, 45));
     expect(t.nextFire(now), DateTime(2026, 12, 1, 17, 45));
   });
+
+  test('прострочена задача нагадує кожні 5 хв, «відкласти» глушить', () {
+    final due = DateTime(2026, 12, 1, 18, 0);
+    final t = Task(
+      id: '3',
+      spaceId: 'personal',
+      title: 'x',
+      due: due,
+      stages: [0],
+      createdAt: due,
+      updatedAt: due,
+    );
+    t.notifiedAt = DateTime(2026, 12, 1, 18, 0, 10);
+    expect(t.pendingFire(DateTime(2026, 12, 1, 18, 3)), null);
+    expect(t.pendingFire(DateTime(2026, 12, 1, 18, 6)), DateTime(2026, 12, 1, 18, 5));
+    t.snoozeUntil = DateTime(2026, 12, 1, 18, 30);
+    expect(t.pendingFire(DateTime(2026, 12, 1, 18, 20)), null);
+    expect(t.pendingFire(DateTime(2026, 12, 1, 18, 31)), DateTime(2026, 12, 1, 18, 30));
+  });
 }

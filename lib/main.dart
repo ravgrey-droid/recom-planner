@@ -10,6 +10,7 @@ import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'db.dart';
+import 'models.dart';
 import 'notifier.dart';
 import 'ui/format.dart';
 import 'ui/home.dart';
@@ -145,9 +146,11 @@ class AlertCenter {
   final Store store;
   final List<String> _queue = [];
   bool _busy = false;
+  String? _current;
   AlertCenter(this.store);
 
   void push(String taskId) {
+    if (taskId == _current) return; // це нагадування вже на екрані
     if (!_queue.contains(taskId)) _queue.add(taskId);
     _pump();
   }
@@ -167,11 +170,15 @@ class AlertCenter {
         final ctx = navKey.currentState?.overlay?.context;
         if (t == null || t.done || ctx == null || !ctx.mounted) continue;
         SystemSound.play(SystemSoundType.alert);
+        _current = t.id;
         await showDialog<void>(
           context: ctx,
           barrierDismissible: false,
           builder: (_) => ReminderDialog(store: store, task: t),
         );
+        _current = null;
+        // нагадування, що настало, поки вікно було відкрите, вважаємо показаним
+        await store.markNotified(t);
       }
       await windowManager.setAlwaysOnTop(false);
       if (!wasVisible) {
@@ -198,18 +205,54 @@ class Tray with TrayListener {
     await _inst._refresh();
     trayManager.addListener(_inst);
     store.addListener(_inst._refresh);
+    // прострочення змінюється з часом — оновлюємо меню щохвилини
+    Timer.periodic(const Duration(minutes: 1), (_) => _inst._refresh());
   }
+
+  static const _priorityMark = {
+    Priority.wish: '🟢',
+    Priority.important: '🟠',
+    Priority.critical: '🔴',
+    Priority.blocking: '🟣',
+  };
 
   Future<void> _refresh() async {
     final now = DateTime.now();
+    final endOfDay = dayOf(now).add(const Duration(days: 1));
+    final today = _store.tasks
+        .where((t) => !t.done && t.due != null && t.due!.isBefore(endOfDay))
+        .toList()
+      ..sort((a, b) {
+        final o = (b.isOverdue(now) ? 1 : 0) - (a.isOverdue(now) ? 1 : 0);
+        if (o != 0) return o;
+        final p = b.priority.index - a.priority.index;
+        return p != 0 ? p : a.due!.compareTo(b.due!);
+      });
+    final overdue = today.where((t) => t.isOverdue(now)).length;
+
     final next = _store.nextReminder(now);
-    final tip = next == null
-        ? appTitle
-        : '$appTitle\nДалі: ${next.$1.title} — ${formatDue(next.$2, false)}';
+    var tip = appTitle;
+    if (overdue > 0) tip += '\nПрострочено: $overdue';
+    if (next != null) tip += '\nДалі: ${next.$1.title} — ${formatDue(next.$2, false)}';
     await trayManager.setToolTip(tip.length > 120 ? tip.substring(0, 120) : tip);
+
+    String label(Task t) {
+      final when = t.allDay ? 'день' : formatTime(t.due!);
+      final title = t.title.length > 45 ? '${t.title.substring(0, 45)}…' : t.title;
+      return '${t.isOverdue(now) ? '⚠ ' : ''}${_priorityMark[t.priority]} $when  $title';
+    }
+
     await trayManager.setContextMenu(Menu(items: [
       MenuItem(key: 'show', label: 'Відкрити'),
       MenuItem(key: 'add', label: 'Нова задача'),
+      MenuItem.separator(),
+      MenuItem(
+        key: 'hdr',
+        label: today.isEmpty ? 'На сьогодні задач немає' : 'Сьогодні (${today.length}):',
+        disabled: true,
+      ),
+      for (final t in today.take(12)) MenuItem(key: 'task:${t.id}', label: label(t)),
+      if (today.length > 12) MenuItem(key: 'show', label: '… ще ${today.length - 12}'),
       MenuItem.separator(),
       MenuItem(key: 'exit', label: 'Вийти (нагадування зупиняться)'),
     ]));
@@ -236,6 +279,13 @@ class Tray with TrayListener {
         await windowManager.setPreventClose(false);
         await windowManager.destroy();
         exit(0);
+      default:
+        final key = menuItem.key ?? '';
+        if (key.startsWith('task:')) {
+          await showWindow();
+          openTask.value = key.substring(5);
+        }
+        break;
     }
   }
 }

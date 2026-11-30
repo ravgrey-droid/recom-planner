@@ -16,6 +16,26 @@ class Space {
       );
 }
 
+/// Важливість задачі.
+enum Priority { wish, important, critical, blocking }
+
+const priorityLabels = {
+  Priority.wish: 'Бажане',
+  Priority.important: 'Важливе',
+  Priority.critical: 'Критичне',
+  Priority.blocking: 'Блокуюче',
+};
+
+const priorityColors = {
+  Priority.wish: 0xFF43A047, // зелений
+  Priority.important: 0xFFFB8C00, // помаранчевий
+  Priority.critical: 0xFFE53935, // червоний
+  Priority.blocking: 0xFF6A1B9A, // фіолетовий
+};
+
+/// Інтервал повтору нагадувань для простроченої задачі.
+const overdueRepeat = Duration(minutes: 5);
+
 /// Повтор задачі.
 enum Repeat { none, daily, weekdays, weekly, monthly, yearly }
 
@@ -68,6 +88,8 @@ class Task {
   List<int> stages; // за скільки хвилин до due нагадувати; порожньо — без нагадувань
   DateTime? remindAt; // наступне нагадування (для підказки й індексу)
   DateTime? notifiedAt;
+  DateTime? snoozeUntil; // «відкласти»: до цього моменту не нагадувати
+  Priority priority;
   Repeat repeat;
   bool done;
   DateTime? doneAt;
@@ -85,6 +107,8 @@ class Task {
     List<int>? stages,
     this.remindAt,
     this.notifiedAt,
+    this.snoozeUntil,
+    this.priority = Priority.wish,
     this.repeat = Repeat.none,
     this.done = false,
     this.doneAt,
@@ -108,13 +132,35 @@ class Task {
     return out.toList()..sort();
   }
 
+  /// Момент, з якого задача вважається простроченою.
+  DateTime? overdueFrom() {
+    if (due == null) return null;
+    return allDay
+        ? DateTime(due!.year, due!.month, due!.day + 1, allDayReminderHour)
+        : due;
+  }
+
+  bool isOverdue(DateTime now) {
+    final o = overdueFrom();
+    return !done && o != null && !now.isBefore(o);
+  }
+
   /// Нагадування, яке настало і ще не показане (якщо кілька пропущено — лише останнє).
+  /// Прострочена задача з нагадуваннями повторюється кожні 5 хв; «відкласти» глушить до snoozeUntil.
   DateTime? pendingFire(DateTime now) {
-    if (done || deleted) return null;
+    if (done || deleted || stages.isEmpty) return null;
+    if (snoozeUntil != null && now.isBefore(snoozeUntil!)) return null;
     DateTime? last;
     for (final f in fireTimes()) {
       if (!f.isAfter(now)) last = f;
     }
+    final o = overdueFrom();
+    if (o != null && !now.isBefore(o)) {
+      final n = now.difference(o).inSeconds ~/ overdueRepeat.inSeconds;
+      final rep = o.add(overdueRepeat * n);
+      if (last == null || rep.isAfter(last)) last = rep;
+    }
+    if (snoozeUntil != null && (last == null || snoozeUntil!.isAfter(last))) last = snoozeUntil;
     if (last == null) return null;
     if (notifiedAt != null && !notifiedAt!.isBefore(last)) return null;
     return last;
@@ -122,6 +168,7 @@ class Task {
 
   DateTime? nextFire(DateTime now) {
     if (done || deleted) return null;
+    if (snoozeUntil != null && snoozeUntil!.isAfter(now)) return snoozeUntil;
     for (final f in fireTimes()) {
       if (f.isAfter(now)) return f;
     }
@@ -131,6 +178,7 @@ class Task {
   /// Перерахувати після зміни дати чи налаштувань нагадувань.
   void recomputeReminder() {
     notifiedAt = null;
+    snoozeUntil = null;
     remindAt = nextFire(DateTime.now());
   }
 
@@ -195,6 +243,8 @@ class Task {
         'created_at': createdAt.millisecondsSinceEpoch,
         'updated_at': updatedAt.millisecondsSinceEpoch,
         'deleted': deleted ? 1 : 0,
+        'priority': priority.index,
+        'snooze_until': snoozeUntil?.millisecondsSinceEpoch,
       };
 
   factory Task.fromRow(Map<String, Object?> r) {
@@ -219,6 +269,8 @@ class Task {
       createdAt: t('created_at')!,
       updatedAt: t('updated_at')!,
       deleted: (r['deleted'] as int? ?? 0) == 1,
+      priority: Priority.values[((r['priority'] as int?) ?? 0).clamp(0, Priority.values.length - 1)],
+      snoozeUntil: t('snooze_until'),
     );
   }
 
