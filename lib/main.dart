@@ -2,26 +2,28 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'build_info.dart';
+import 'config.dart';
 import 'db.dart';
 import 'models.dart';
 import 'notifier.dart';
 import 'ui/format.dart';
 import 'ui/home.dart';
 import 'ui/reminder_dialog.dart';
+import 'ui/topmost.dart';
+import 'updater.dart';
 
 const appTitle = 'RECOM Планувальник';
 const _instancePort = 47831; // локальний порт: лише один екземпляр програми
 
 final openTask = ValueNotifier<String?>(null);
 final quickAdd = ValueNotifier<int>(0);
-final navKey = GlobalKey<NavigatorState>();
 late final AlertCenter alerts;
 
 Future<void> main(List<String> args) async {
@@ -48,8 +50,15 @@ Future<void> main(List<String> args) async {
 
   await initializeDateFormatting('uk');
 
+  await config.load();
+  overdueRepeat = Duration(minutes: config.overdueRepeatMin);
   final store = Store();
-  await store.open();
+  try {
+    await store.open(config.dbPath);
+  } catch (_) {
+    // вказана база недоступна (напр. диск не підключено) — відкриваємо стандартну
+    await store.open(config.defaultDbPath);
+  }
 
   await windowManager.ensureInitialized();
   await windowManager.waitUntilReadyToShow(
@@ -57,7 +66,7 @@ Future<void> main(List<String> args) async {
       size: Size(980, 700),
       minimumSize: Size(640, 480),
       center: true,
-      title: appTitle,
+      title: '$appTitle  $appVersion (збірка $appBuild)',
     ),
     () async {
       await windowManager.setPreventClose(true);
@@ -81,8 +90,38 @@ Future<void> main(List<String> args) async {
 
   await Tray.init(store);
   notifier.start();
+  updater = Updater(onFound: _askUpdate);
+  updater.restart();
   unawaited(store.autoBackup().catchError((_) {}));
   Timer.periodic(const Duration(hours: 1), (_) => store.autoBackup().catchError((_) {}));
+}
+
+Future<void> _askUpdate(UpdateInfo u) async {
+  final answer = await presentOnTop<String>((c) => AlertDialog(
+        icon: const Icon(Icons.system_update, size: 40),
+        title: const Text('Доступне оновлення'),
+        content: Text('Встановлено: $appVersion (збірка $appBuild)\n'
+            'Нова: ${u.version} (збірка ${u.build})\n\n${u.name}\n\n'
+            'Програма закриється, оновиться і запуститься знову.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, 'no'), child: const Text('НІ')),
+          OutlinedButton(onPressed: () => Navigator.pop(c, 'later'), child: const Text('ВІДКЛАСТИ')),
+          FilledButton(
+              autofocus: true, onPressed: () => Navigator.pop(c, 'ok'), child: const Text('ОК')),
+        ],
+      ));
+  switch (answer) {
+    case 'ok':
+      await Updater.install(u);
+      await trayManager.destroy();
+      exit(0);
+    case 'no':
+      config.skippedBuild = u.build;
+      await config.save();
+      break;
+    default: // «Відкласти» — спитати знову через годину
+      updater.postpone(u, const Duration(hours: 1));
+  }
 }
 
 Future<void> showWindow() async {
@@ -141,55 +180,32 @@ class _PlannerAppState extends State<PlannerApp> with WindowListener {
   }
 }
 
-/// Показує нагадування по черзі у вікні поверх усіх інших, потім повертає вікно як було.
+/// Одне вікно нагадувань поверх усіх: нові задачі додаються в список уже відкритого вікна.
 class AlertCenter {
   final Store store;
-  final List<String> _queue = [];
-  bool _busy = false;
-  String? _current;
+  final ids = ValueNotifier<List<String>>([]);
+  bool _open = false;
   AlertCenter(this.store);
 
   void push(String taskId) {
-    if (taskId == _current) return; // це нагадування вже на екрані
-    if (!_queue.contains(taskId)) _queue.add(taskId);
-    _pump();
+    if (!ids.value.contains(taskId)) ids.value = [...ids.value, taskId];
+    if (!_open) _show();
   }
 
-  Future<void> _pump() async {
-    if (_busy || _queue.isEmpty) return;
-    _busy = true;
+  Future<void> _show() async {
+    _open = true;
     try {
-      final wasVisible = await windowManager.isVisible();
-      final wasMinimized = await windowManager.isMinimized();
-      if (wasMinimized) await windowManager.restore();
-      await windowManager.show();
-      await windowManager.setAlwaysOnTop(true);
-      await windowManager.focus();
-      while (_queue.isNotEmpty) {
-        final t = store.taskById(_queue.removeAt(0));
-        final ctx = navKey.currentState?.overlay?.context;
-        if (t == null || t.done || ctx == null || !ctx.mounted) continue;
-        SystemSound.play(SystemSoundType.alert);
-        _current = t.id;
-        await showDialog<void>(
-          context: ctx,
-          barrierDismissible: false,
-          builder: (_) => ReminderDialog(store: store, task: t),
-        );
-        _current = null;
-        // нагадування, що настало, поки вікно було відкрите, вважаємо показаним
-        await store.markNotified(t);
-      }
-      await windowManager.setAlwaysOnTop(false);
-      if (!wasVisible) {
-        await windowManager.hide();
-      } else if (wasMinimized) {
-        await windowManager.minimize();
-      }
+      await presentOnTop<void>((_) => ReminderListDialog(store: store, ids: ids));
     } finally {
-      _busy = false;
+      final shown = ids.value;
+      ids.value = [];
+      _open = false;
+      // що настало, поки вікно було відкрите, вважаємо показаним
+      for (final id in shown) {
+        final t = store.taskById(id);
+        if (t != null) await store.markNotified(t);
+      }
     }
-    if (_queue.isNotEmpty) _pump();
   }
 }
 
@@ -210,10 +226,10 @@ class Tray with TrayListener {
   }
 
   static const _priorityMark = {
-    Priority.wish: '🟢',
-    Priority.important: '🟠',
-    Priority.critical: '🔴',
-    Priority.blocking: '🟣',
+    Priority.wish: '',
+    Priority.important: '! ',
+    Priority.critical: '!! ',
+    Priority.blocking: '!!! ',
   };
 
   Future<void> _refresh() async {
@@ -239,13 +255,10 @@ class Tray with TrayListener {
     String label(Task t) {
       final when = t.allDay ? 'день' : formatTime(t.due!);
       final title = t.title.length > 45 ? '${t.title.substring(0, 45)}…' : t.title;
-      return '${t.isOverdue(now) ? '⚠ ' : ''}${_priorityMark[t.priority]} $when  $title';
+      return '${t.isOverdue(now) ? '⚠ ' : ''}${_priorityMark[t.priority]}$when  $title';
     }
 
     await trayManager.setContextMenu(Menu(items: [
-      MenuItem(key: 'show', label: 'Відкрити'),
-      MenuItem(key: 'add', label: 'Нова задача'),
-      MenuItem.separator(),
       MenuItem(
         key: 'hdr',
         label: today.isEmpty ? 'На сьогодні задач немає' : 'Сьогодні (${today.length}):',
@@ -253,6 +266,9 @@ class Tray with TrayListener {
       ),
       for (final t in today.take(12)) MenuItem(key: 'task:${t.id}', label: label(t)),
       if (today.length > 12) MenuItem(key: 'show', label: '… ще ${today.length - 12}'),
+      MenuItem.separator(),
+      MenuItem(key: 'show', label: 'Відкрити'),
+      MenuItem(key: 'add', label: 'Нова задача'),
       MenuItem.separator(),
       MenuItem(key: 'exit', label: 'Вийти (нагадування зупиняться)'),
     ]));

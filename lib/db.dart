@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
@@ -17,11 +16,10 @@ class Store extends ChangeNotifier {
   List<Space> spaces = [];
   List<Task> tasks = [];
 
-  Future<void> open() async {
+  Future<void> open(String path) async {
     sqfliteFfiInit();
-    final dir = await getApplicationSupportDirectory();
-    await Directory(dir.path).create(recursive: true);
-    dbPath = p.join(dir.path, 'planner.db');
+    await Directory(p.dirname(path)).create(recursive: true);
+    dbPath = path;
     _db = await databaseFactoryFfi.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
@@ -89,6 +87,25 @@ class Store extends ChangeNotifier {
       ),
     );
     await reload();
+  }
+
+  /// Перейти на іншу базу. Якщо файлу ще немає — туди копіюється поточна.
+  /// Повертає true, якщо відкрито існуючу базу, false — якщо скопійовано поточну.
+  Future<bool> switchTo(String newPath) async {
+    final existed = File(newPath).existsSync();
+    if (!existed) {
+      await Directory(p.dirname(newPath)).create(recursive: true);
+      await _db.execute('VACUUM INTO ?', [newPath]);
+    }
+    final old = _db;
+    try {
+      await open(newPath);
+    } catch (e) {
+      _db = old;
+      rethrow;
+    }
+    await old.close();
+    return existed;
   }
 
   Future<void> reload() async {

@@ -1,12 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:launch_at_startup/launch_at_startup.dart';
 
 import '../db.dart';
 import '../models.dart';
 import 'confirm.dart';
+import 'settings.dart';
 import 'format.dart';
 import 'postpone.dart';
 import 'task_dialog.dart';
@@ -108,7 +106,7 @@ class _HomePageState extends State<HomePage> {
                       tooltip: 'Налаштування',
                       icon: const Icon(Icons.settings_outlined),
                       onPressed: () => showDialog(
-                          context: context, builder: (_) => _SettingsDialog(store: store)),
+                          context: context, builder: (_) => SettingsDialog(store: store)),
                     ),
                   ),
                 ),
@@ -410,107 +408,6 @@ class _HomePageState extends State<HomePage> {
         }
         await options[k]!();
       },
-    );
-  }
-}
-
-class _SettingsDialog extends StatefulWidget {
-  final Store store;
-  const _SettingsDialog({required this.store});
-
-  @override
-  State<_SettingsDialog> createState() => _SettingsDialogState();
-}
-
-class _SettingsDialogState extends State<_SettingsDialog> {
-  bool _autostart = false;
-  final _folder = TextEditingController();
-  String _status = '';
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final a = await launchAtStartup.isEnabled();
-    final f = await widget.store.getSetting('backup_folder') ?? '';
-    if (!mounted) return;
-    setState(() {
-      _autostart = a;
-      _folder.text = f;
-    });
-  }
-
-  Future<void> _backupNow() async {
-    final f = _folder.text.trim();
-    if (f.isEmpty || !Directory(f).existsSync()) {
-      setState(() => _status = 'Папку не знайдено');
-      return;
-    }
-    await widget.store.setSetting('backup_folder', f);
-    try {
-      final path = await widget.store.backupTo(f);
-      await widget.store
-          .setSetting('backup_last', '${DateTime.now().millisecondsSinceEpoch}');
-      setState(() => _status = 'Збережено: $path');
-    } catch (e) {
-      setState(() => _status = 'Помилка: $e');
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Налаштування'),
-      content: SizedBox(
-        width: 520,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Запускати разом з Windows'),
-              subtitle: const Text('Щоб нагадування приходили без ручного запуску'),
-              value: _autostart,
-              onChanged: (v) async {
-                v ? await launchAtStartup.enable() : await launchAtStartup.disable();
-                setState(() => _autostart = v);
-              },
-            ),
-            const Divider(),
-            const Text('Резервні копії (раз на добу, зберігаються 14 останніх)'),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _folder,
-              decoration: const InputDecoration(
-                labelText: 'Папка, напр. G:\\Мій диск\\RECOM',
-                helperText: 'Папка Google Диска для комп\'ютера — копії підуть у хмару',
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (v) => widget.store.setSetting('backup_folder', v.trim()),
-            ),
-            const SizedBox(height: 8),
-            Row(children: [
-              OutlinedButton.icon(
-                icon: const Icon(Icons.backup_outlined),
-                label: const Text('Зробити копію зараз'),
-                onPressed: _backupNow,
-              ),
-            ]),
-            if (_status.isNotEmpty)
-              Padding(padding: const EdgeInsets.only(top: 8), child: SelectableText(_status)),
-            const Divider(),
-            SelectableText('База: ${widget.store.dbPath}',
-                style: Theme.of(context).textTheme.bodySmall),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Закрити')),
-      ],
     );
   }
 }

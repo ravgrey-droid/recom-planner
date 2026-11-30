@@ -35,7 +35,10 @@ jobs:
 
       - run: flutter test
 
-      - run: flutter build windows --release
+      - name: Збірка
+        run: |
+          VER=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          flutter build windows --release --dart-define=APP_VERSION=$VER --dart-define=APP_BUILD=${{ github.run_number }}
 
       - name: Архів
         run: |

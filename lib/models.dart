@@ -34,7 +34,7 @@ const priorityColors = {
 };
 
 /// Інтервал повтору нагадувань для простроченої задачі.
-const overdueRepeat = Duration(minutes: 5);
+Duration overdueRepeat = const Duration(minutes: 5); // задається в налаштуваннях
 
 /// Повтор задачі.
 enum Repeat { none, daily, weekdays, weekly, monthly, yearly }

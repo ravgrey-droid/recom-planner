@@ -6,16 +6,81 @@ import 'confirm.dart';
 import 'format.dart';
 import 'postpone.dart';
 
-/// Вікно-нагадування: показується поверх усіх вікон.
-class ReminderDialog extends StatelessWidget {
+/// Вікно нагадувань: список задач, у кожної свої кнопки «Відкласти» і «Виконати»;
+/// загальна кнопка «OK» закриває вікно. Нові нагадування додаються в цей самий список.
+class ReminderListDialog extends StatelessWidget {
+  final Store store;
+  final ValueNotifier<List<String>> ids;
+  const ReminderListDialog({super.key, required this.store, required this.ids});
+
+  void _remove(BuildContext context, String id) {
+    ids.value = [...ids.value]..remove(id);
+    if (ids.value.isEmpty && context.mounted) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([ids, store]),
+      builder: (context, _) {
+        final now = DateTime.now();
+        final tasks = ids.value
+            .map(store.taskById)
+            .whereType<Task>()
+            .where((t) => !t.done && !t.deleted)
+            .toList()
+          ..sort((a, b) {
+            final o = (b.isOverdue(now) ? 1 : 0) - (a.isOverdue(now) ? 1 : 0);
+            return o != 0 ? o : b.priority.index - a.priority.index;
+          });
+        final anyLate = tasks.any((t) => t.isOverdue(now));
+        return AlertDialog(
+          icon: Icon(Icons.notifications_active,
+              size: 40, color: anyLate ? Colors.red : Theme.of(context).colorScheme.primary),
+          title: Text(tasks.length > 1 ? 'Нагадування (${tasks.length})' : 'Нагадування'),
+          content: SizedBox(
+            width: 640,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 520),
+              child: SingleChildScrollView(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  for (final t in tasks)
+                    _ReminderRow(
+                      key: ValueKey(t.id),
+                      store: store,
+                      task: t,
+                      onHandled: () => _remove(context, t.id),
+                    ),
+                ]),
+              ),
+            ),
+          ),
+          actions: [
+            FilledButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 24),
+                child: Text('OK'),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _ReminderRow extends StatelessWidget {
   final Store store;
   final Task task;
-  const ReminderDialog({super.key, required this.store, required this.task});
+  final VoidCallback onHandled;
+  const _ReminderRow({super.key, required this.store, required this.task, required this.onHandled});
 
   String _status(DateTime now) {
     final due = task.due;
     if (due == null) return '';
-    if (task.allDay) return formatDue(due, true);
+    if (task.allDay) return task.isOverdue(now) ? 'Прострочено' : formatDue(due, true);
     final left = due.difference(now);
     if (left.inSeconds.abs() < 60) return 'Час настав';
     // до задачі — округлюємо вгору (59:45 → 1 год), прострочення — вниз
@@ -28,72 +93,71 @@ class ReminderDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final space = store.spaceById(task.spaceId);
-    final scheme = Theme.of(context).colorScheme;
-    final status = _status(DateTime.now());
-    final late = task.isOverdue(DateTime.now()) || status == 'Час настав';
+    final now = DateTime.now();
+    final late = task.isOverdue(now);
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final pColor = Color(priorityColors[task.priority]!);
-    return AlertDialog(
-      backgroundColor: late ? (Theme.of(context).brightness == Brightness.dark
-          ? const Color(0xFF4A1F1F) : const Color(0xFFFFEDED)) : null,
-      icon: Icon(Icons.notifications_active, size: 40, color: late ? Colors.red : scheme.primary),
-      title: Text(task.title, textAlign: TextAlign.center),
-      content: SizedBox(
-        width: 420,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (status.isNotEmpty)
-            Text(status,
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    color: late ? Colors.red.shade700 : scheme.primary,
-                    fontWeight: FontWeight.w600)),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(
-                color: pColor.withAlpha(40), borderRadius: BorderRadius.circular(4)),
-            child: Text(priorityLabels[task.priority]!,
-                style: TextStyle(color: pColor, fontWeight: FontWeight.w600)),
-          ),
-          const SizedBox(height: 8),
-          if (task.due != null) Text(formatDue(task.due!, task.allDay)),
-          if (space != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.circle, size: 10, color: Color(space.color)),
-                const SizedBox(width: 6),
-                Text(space.name),
-              ]),
-            ),
-          if (task.note.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(task.note, textAlign: TextAlign.center),
-            ),
-        ]),
+    final space = store.spaceById(task.spaceId);
+    final status = _status(now);
+    final statusColor = late || status == 'Час настав'
+        ? Colors.red.shade700
+        : Theme.of(context).colorScheme.primary;
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      decoration: BoxDecoration(
+        color: late
+            ? (dark ? const Color(0xFF4A1F1F) : const Color(0xFFFFE3E3))
+            : Theme.of(context).colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(10),
+        border: Border(left: BorderSide(color: pColor, width: 5)),
       ),
-      actionsAlignment: MainAxisAlignment.center,
-      actions: [
-        PostponeButton(store: store, task: task, onDone: () => Navigator.pop(context)),
+      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(task.title,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Wrap(spacing: 10, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              if (status.isNotEmpty)
+                Text(status, style: TextStyle(color: statusColor, fontWeight: FontWeight.w600)),
+              if (task.due != null) Text(formatDue(task.due!, task.allDay)),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                    color: pColor.withAlpha(40), borderRadius: BorderRadius.circular(4)),
+                child: Text(priorityLabels[task.priority]!,
+                    style: TextStyle(color: pColor, fontWeight: FontWeight.w600)),
+              ),
+              if (space != null)
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.circle, size: 9, color: Color(space.color)),
+                  const SizedBox(width: 4),
+                  Text(space.name),
+                ]),
+            ]),
+            if (task.note.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(task.note, maxLines: 2, overflow: TextOverflow.ellipsis),
+              ),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        PostponeButton(store: store, task: task, onDone: onHandled),
+        const SizedBox(width: 6),
         OutlinedButton.icon(
           icon: const Icon(Icons.check),
           label: const Text('Виконати'),
           onPressed: () async {
             if (await confirmComplete(context, task)) {
               await store.complete(task);
-              if (context.mounted) Navigator.pop(context);
+              onHandled();
             }
           },
         ),
-        FilledButton(
-          autofocus: true,
-          onPressed: () => Navigator.pop(context),
-          child: const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 24),
-            child: Text('OK'),
-          ),
-        ),
-      ],
+      ]),
     );
   }
 }
