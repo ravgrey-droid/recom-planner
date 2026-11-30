@@ -1,15 +1,16 @@
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
 
 import '../build_info.dart';
 import '../config.dart';
 import '../db.dart';
-import '../gdrive.dart';
 import '../models.dart';
 import '../updater.dart';
 
+/// Налаштування у стилі «групи ліворуч — параметри праворуч».
 class SettingsDialog extends StatefulWidget {
   final Store store;
   const SettingsDialog({super.key, required this.store});
@@ -18,23 +19,32 @@ class SettingsDialog extends StatefulWidget {
   State<SettingsDialog> createState() => _SettingsDialogState();
 }
 
+class _Group {
+  final String title;
+  final IconData icon;
+  const _Group(this.title, this.icon);
+}
+
+const _groups = [
+  _Group('Загальні', Icons.tune),
+  _Group('Нагадування', Icons.notifications_none),
+  _Group('Резервні копії', Icons.backup_outlined),
+  _Group('База задач', Icons.storage_outlined),
+  _Group('Оновлення', Icons.system_update_alt),
+  _Group('Про програму', Icons.info_outline),
+];
+
 class _SettingsDialogState extends State<SettingsDialog> {
   Store get store => widget.store;
+  int _group = 0;
+
   bool _autostart = false;
-  final _backup = TextEditingController();
+  String _backupFolder = '';
+  DateTime? _lastBackup;
   final _db = TextEditingController(text: config.dbPath);
-  final _updFolder = TextEditingController(text: config.updateFolder);
   final _updInterval = TextEditingController(text: '${config.updateIntervalSec}');
   final _overdue = TextEditingController(text: '${config.overdueRepeatMin}');
-  String _backupStatus = '';
-  String _dbStatus = '';
-  String _updStatus = '';
-  final _scroll = ScrollController();
-  final _gId = TextEditingController(text: config.gClientId);
-  final _gSecret = TextEditingController(text: config.gClientSecret);
-  final _gFolder = TextEditingController(text: config.gFolderName);
-  String _gStatus = '';
-  bool _gBusy = false;
+  String _status = '';
 
   @override
   void initState() {
@@ -44,344 +54,427 @@ class _SettingsDialogState extends State<SettingsDialog> {
 
   @override
   void dispose() {
-    _scroll.dispose();
-    for (final c in [_backup, _db, _updFolder, _updInterval, _overdue, _gId, _gSecret, _gFolder]) {
-      c.dispose();
-    }
+    _db.dispose();
+    _updInterval.dispose();
+    _overdue.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
     final a = await launchAtStartup.isEnabled();
     final f = await store.getSetting('backup_folder') ?? '';
+    final l = await store.lastBackup();
     if (!mounted) return;
     setState(() {
       _autostart = a;
-      _backup.text = f;
+      _backupFolder = f;
+      _lastBackup = l;
     });
   }
 
-  Future<void> _backupNow() async {
-    final f = _backup.text.trim();
-    if (f.isEmpty || !Directory(f).existsSync()) {
-      setState(() => _backupStatus = 'Теку не знайдено');
-      return;
-    }
+  void _say(String s) => setState(() => _status = s);
+
+  Future<String?> _pickFolder(String current) => getDirectoryPath(
+        initialDirectory: current.isNotEmpty && Directory(current).existsSync() ? current : null,
+        confirmButtonText: 'Вибрати',
+      );
+
+  Future<void> _saveConfig() => config.save();
+
+  // ---------- дії ----------
+
+  Future<void> _chooseBackupFolder() async {
+    final f = await _pickFolder(_backupFolder);
+    if (f == null) return;
     await store.setSetting('backup_folder', f);
+    setState(() => _backupFolder = f);
+  }
+
+  Future<void> _backupNow() async {
+    if (_backupFolder.isEmpty || !Directory(_backupFolder).existsSync()) {
+      await _chooseBackupFolder();
+      if (_backupFolder.isEmpty) return;
+    }
     try {
-      final path = await store.backupTo(f);
-      await store.setSetting('backup_last', '${DateTime.now().millisecondsSinceEpoch}');
-      setState(() => _backupStatus = 'Збережено: $path');
+      final path = await store.backupToFolder(_backupFolder);
+      final l = await store.lastBackup();
+      setState(() {
+        _lastBackup = l;
+        _status = 'Копію збережено: $path';
+      });
     } catch (e) {
-      setState(() => _backupStatus = 'Помилка: $e');
+      _say('Не вдалося: $e');
     }
   }
 
-  Future<void> _applyDb() async {
-    var path = _db.text.trim();
+  Future<void> _pickPromptTime() async {
+    final parts = config.backupPromptTime.split(':');
+    final t = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: int.parse(parts[0]), minute: int.parse(parts[1])),
+    );
+    if (t == null) return;
+    config.backupPromptTime =
+        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    config.backupPromptDone = '';
+    await _saveConfig();
+    setState(() {});
+  }
+
+  Future<void> _applyDb([String? picked]) async {
+    var path = (picked ?? _db.text).trim();
     if (path.isEmpty) path = config.defaultDbPath;
-    // якщо вказали теку — кладемо в неї planner.db
     if (Directory(path).existsSync()) path = '$path${Platform.pathSeparator}planner.db';
     if (path == store.dbPath) {
-      setState(() => _dbStatus = 'Ця база вже відкрита');
+      _say('Ця база вже відкрита');
       return;
     }
     try {
       final existed = await store.switchTo(path);
       config.dbPath = path;
-      await config.save();
+      await _saveConfig();
       setState(() {
         _db.text = path;
-        _dbStatus = existed
-            ? 'Відкрито існуючу базу'
-            : 'Поточні задачі скопійовано в нову базу і відкрито її';
+        _status = existed
+            ? 'Відкрито існуючу базу: $path'
+            : 'Поточні задачі скопійовано в нову базу: $path';
       });
+      await _load();
     } catch (e) {
-      setState(() => _dbStatus = 'Не вдалося: $e');
+      _say('Не вдалося: $e');
     }
   }
 
-  Future<void> _saveUpdates() async {
-    config.updateFolder = _updFolder.text.trim();
-    config.updateIntervalSec = int.tryParse(_updInterval.text.trim()) ?? 10;
-    await config.save();
+  Future<void> _chooseUpdateFolder() async {
+    final f = await _pickFolder(config.updateFolder);
+    if (f == null) return;
+    config.updateFolder = f;
+    await _saveConfig();
     updater.restart();
-    final u = updater.scan();
-    setState(() {
-      _updInterval.text = '${config.updateIntervalSec}';
-      _updStatus = config.updateFolder.isEmpty
-          ? 'Перевірку вимкнено'
-          : !Directory(config.updateFolder).existsSync()
-              ? 'Теку не знайдено'
-              : u == null
-                  ? 'Нових збірок немає'
-                  : 'Знайдено: ${u.name} — запит з\'явиться за кілька секунд';
-    });
+    setState(() {});
+    _checkUpdates();
   }
 
-  Future<void> _gRun(Future<String> Function() job) async {
-    setState(() {
-      _gBusy = true;
-      _gStatus = 'Зачекайте…';
-    });
-    try {
-      final msg = await job();
-      if (mounted) setState(() => _gStatus = msg);
-    } catch (e) {
-      if (mounted) setState(() => _gStatus = 'Помилка: $e');
-    } finally {
-      if (mounted) setState(() => _gBusy = false);
+  void _checkUpdates() {
+    final u = updater.scan();
+    _say(config.updateFolder.isEmpty
+        ? 'Теку оновлень не вибрано'
+        : !Directory(config.updateFolder).existsSync()
+            ? 'Теку не знайдено'
+            : u == null
+                ? 'Нових збірок немає (встановлено збірку $appBuild)'
+                : 'Знайдено ${u.name} — запит на оновлення з\'явиться за кілька секунд');
+  }
+
+  // ---------- розмітка ----------
+
+  /// Рядок параметра: назва й опис ліворуч, елемент керування праворуч.
+  Widget _row(String title, String? subtitle, Widget control) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: Theme.of(context).textTheme.bodyLarge),
+              if (subtitle != null && subtitle.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(subtitle,
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodySmall
+                          ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                ),
+            ]),
+          ),
+          const SizedBox(width: 24),
+          control,
+        ]),
+      );
+
+  Widget _header(String t) => Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 4),
+        child: Text(t, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+      );
+
+  Widget _numberField(TextEditingController c, String suffix, ValueChanged<String> onChanged) =>
+      SizedBox(
+        width: 110,
+        child: TextField(
+          controller: c,
+          textAlign: TextAlign.center,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+              isDense: true, suffixText: suffix, border: const OutlineInputBorder()),
+          onChanged: onChanged,
+        ),
+      );
+
+  Widget _pathBox(String path, {String empty = 'Не вибрано'}) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: SelectableText(path.isEmpty ? empty : path,
+            style: Theme.of(context).textTheme.bodySmall),
+      );
+
+  List<Widget> _withDividers(List<Widget> items) => [
+        for (var i = 0; i < items.length; i++) ...[
+          items[i],
+          if (i < items.length - 1) const Divider(height: 1),
+        ],
+      ];
+
+  List<Widget> _page() {
+    switch (_group) {
+      case 0:
+        return [
+          _header('Загальні'),
+          ..._withDividers([
+            _row('Запускати разом з Windows', 'Щоб нагадування приходили без ручного запуску',
+                Switch(
+                  value: _autostart,
+                  onChanged: (v) async {
+                    v ? await launchAtStartup.enable() : await launchAtStartup.disable();
+                    setState(() => _autostart = v);
+                  },
+                )),
+            _row('Згортати в трей', 'Кнопка «Згорнути» ховає вікно в трей, без кнопки на панелі завдань',
+                Switch(
+                  value: config.minimizeToTray,
+                  onChanged: (v) async {
+                    config.minimizeToTray = v;
+                    await _saveConfig();
+                    setState(() {});
+                  },
+                )),
+            _row('Закривати в трей',
+                'Хрестик ховає вікно в трей, нагадування працюють далі. Вимкнено — хрестик закриває програму',
+                Switch(
+                  value: config.closeToTray,
+                  onChanged: (v) async {
+                    config.closeToTray = v;
+                    await _saveConfig();
+                    setState(() {});
+                  },
+                )),
+          ]),
+        ];
+      case 1:
+        return [
+          _header('Нагадування'),
+          ..._withDividers([
+            _row('Повтор для прострочених задач',
+                'Як часто знову показувати нагадування, поки задачу не виконано чи не відкладено',
+                _numberField(_overdue, 'хв', (v) async {
+                  final n = int.tryParse(v.trim());
+                  if (n == null || n < 1) return;
+                  config.overdueRepeatMin = n;
+                  overdueRepeat = Duration(minutes: config.overdueRepeatMin);
+                  await _saveConfig();
+                })),
+          ]),
+        ];
+      case 2:
+        final last = _lastBackup == null
+            ? 'ще не було'
+            : _lastBackup.toString().substring(0, 16);
+        return [
+          _header('Резервні копії'),
+          ..._withDividers([
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                _row('Тека для копій', 'Зберігаються 14 останніх копій',
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.folder_open),
+                      label: const Text('Вибрати…'),
+                      onPressed: _chooseBackupFolder,
+                    )),
+                _pathBox(_backupFolder),
+              ]),
+            ),
+            _row('Пропонувати копію щодня', 'Вікно «Зробити резервну копію?» з кнопками ОК / Через 30 хв / Ні',
+                Switch(
+                  value: config.backupPrompt,
+                  onChanged: (v) async {
+                    config.backupPrompt = v;
+                    await _saveConfig();
+                    setState(() {});
+                  },
+                )),
+            _row('Час пропозиції', 'Якщо комп\'ютер був вимкнений — запитає після запуску',
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.schedule),
+                  label: Text(config.backupPromptTime),
+                  onPressed: config.backupPrompt ? _pickPromptTime : null,
+                )),
+            _row('Зробити копію зараз', 'Остання копія: $last',
+                FilledButton.tonalIcon(
+                  icon: const Icon(Icons.backup_outlined),
+                  label: const Text('Зробити'),
+                  onPressed: _backupNow,
+                )),
+          ]),
+        ];
+      case 3:
+        return [
+          _header('База задач'),
+          ..._withDividers([
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                _row('Зараз відкрито', null,
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.folder_open),
+                      label: const Text('Вибрати теку…'),
+                      onPressed: () async {
+                        final f = await _pickFolder(File(store.dbPath).parent.path);
+                        if (f != null) await _applyDb(f);
+                      },
+                    )),
+                _pathBox(store.dbPath),
+              ]),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Або вкажіть шлях до файлу вручну', style: Theme.of(context).textTheme.bodyLarge),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _db,
+                      decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.tonal(onPressed: () => _applyDb(), child: const Text('Застосувати')),
+                ]),
+                const SizedBox(height: 8),
+                Text(
+                  'Якщо файлу ще немає — поточні задачі скопіюються туди. Якщо є — відкриється він.\n'
+                  'Не відкривайте одну базу з двох комп\'ютерів одночасно.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ]),
+            ),
+            _row('Стандартне розташування', config.defaultDbPath,
+                TextButton(onPressed: () => _applyDb(config.defaultDbPath), child: const Text('Повернути'))),
+          ]),
+        ];
+      case 4:
+        return [
+          _header('Оновлення'),
+          ..._withDividers([
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                _row('Тека з оновленнями',
+                    'Покладіть туди архів recom-planner-windows-vX.Y.Z-buildN.zip — програма запропонує оновитися',
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.folder_open),
+                      label: const Text('Вибрати…'),
+                      onPressed: _chooseUpdateFolder,
+                    )),
+                _pathBox(config.updateFolder, empty: 'Не вибрано — перевірка вимкнена'),
+              ]),
+            ),
+            _row('Перевіряти кожні', 'Секунд між перевірками теки',
+                _numberField(_updInterval, 'с', (v) async {
+                  final n = int.tryParse(v.trim());
+                  if (n == null || n < 5) return;
+                  config.updateIntervalSec = n;
+                  await _saveConfig();
+                  updater.restart();
+                })),
+            _row('Перевірити зараз', 'Встановлено: версія $appVersion, збірка $appBuild',
+                FilledButton.tonal(onPressed: _checkUpdates, child: const Text('Перевірити'))),
+          ]),
+        ];
+      default:
+        return [
+          _header('Про програму'),
+          ..._withDividers([
+            _row('RECOM Планувальник', 'Версія $appVersion, збірка $appBuild', const SizedBox()),
+            _row('Файл налаштувань', config.configPath, const SizedBox()),
+            _row('База задач', store.dbPath, const SizedBox()),
+          ]),
+        ];
     }
   }
-
-  Future<void> _gSaveKeys() async {
-    final folderChanged = _gFolder.text.trim() != config.gFolderName;
-    config.gClientId = _gId.text;
-    config.gClientSecret = _gSecret.text;
-    config.gFolderName = _gFolder.text;
-    if (folderChanged) config.gFolderId = '';
-    await config.save();
-  }
-
-  Widget _googleSection(TextStyle? small) {
-    final last = config.gLastBackup == 0
-        ? 'ще не було'
-        : DateTime.fromMillisecondsSinceEpoch(config.gLastBackup).toString().substring(0, 16);
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (!gdrive.connected) ...[
-        TextField(
-          controller: _gId,
-          decoration: const InputDecoration(
-              labelText: 'Client ID', border: OutlineInputBorder(), isDense: true),
-        ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _gSecret,
-          obscureText: true,
-          decoration: const InputDecoration(
-              labelText: 'Client secret', border: OutlineInputBorder(), isDense: true),
-        ),
-        const SizedBox(height: 8),
-      ],
-      TextField(
-        controller: _gFolder,
-        decoration: const InputDecoration(
-          labelText: 'Назва теки на Диску',
-          helperText: 'Програма створить цю теку сама і бачитиме лише її',
-          border: OutlineInputBorder(),
-          isDense: true,
-        ),
-        onSubmitted: (_) => _gSaveKeys(),
-      ),
-      const SizedBox(height: 8),
-      if (gdrive.connected)
-        Text('Підключено: ${config.gEmail.isEmpty ? 'акаунт Google' : config.gEmail}\n'
-            'Остання копія в Диск: $last', style: small),
-      const SizedBox(height: 8),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        if (!gdrive.connected)
-          FilledButton.icon(
-            icon: const Icon(Icons.login),
-            label: const Text('Увійти в Google'),
-            onPressed: _gBusy
-                ? null
-                : () => _gRun(() async {
-                      await _gSaveKeys();
-                      await gdrive.signIn();
-                      return 'Вхід виконано. Копії робитимуться раз на добу.';
-                    }),
-          ),
-        if (gdrive.connected) ...[
-          OutlinedButton.icon(
-            icon: const Icon(Icons.cloud_upload_outlined),
-            label: const Text('Копія в Диск зараз'),
-            onPressed: _gBusy
-                ? null
-                : () => _gRun(() async {
-                      await _gSaveKeys();
-                      final name = await gdrive.backup(store);
-                      return 'Вивантажено: $name';
-                    }),
-          ),
-          if (gdrive.folderUrl.isNotEmpty)
-            TextButton.icon(
-              icon: const Icon(Icons.folder_open),
-              label: const Text('Відкрити теку в браузері'),
-              onPressed: () => Process.start('rundll32', ['url.dll,FileProtocolHandler', gdrive.folderUrl]),
-            ),
-          TextButton(
-            onPressed: _gBusy
-                ? null
-                : () => _gRun(() async {
-                      await gdrive.signOut();
-                      return 'Вихід виконано';
-                    }),
-            child: const Text('Вийти з Google'),
-          ),
-        ],
-      ]),
-      if (_gStatus.isNotEmpty)
-        Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(_gStatus)),
-    ]);
-  }
-
-  Future<void> _saveOverdue(String v) async {
-    final n = int.tryParse(v.trim());
-    if (n == null || n < 1) return;
-    config.overdueRepeatMin = n;
-    overdueRepeat = Duration(minutes: config.overdueRepeatMin);
-    await config.save();
-  }
-
-  Widget _section(String title) => Padding(
-        padding: const EdgeInsets.only(top: 16, bottom: 8),
-        child: Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
-      );
 
   @override
   Widget build(BuildContext context) {
-    final small = Theme.of(context).textTheme.bodySmall;
-    return AlertDialog(
-      title: const Text('Налаштування'),
-      content: SizedBox(
-        width: 600,
-        child: Scrollbar(
-          controller: _scroll,
-          thumbVisibility: true,
-          child: SingleChildScrollView(
-          controller: _scroll,
-          padding: const EdgeInsets.only(right: 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Запускати разом з Windows'),
-                subtitle: const Text('Щоб нагадування приходили без ручного запуску'),
-                value: _autostart,
-                onChanged: (v) async {
-                  v ? await launchAtStartup.enable() : await launchAtStartup.disable();
-                  setState(() => _autostart = v);
-                },
+    final scheme = Theme.of(context).colorScheme;
+    final size = MediaQuery.of(context).size;
+    return Dialog(
+      clipBehavior: Clip.antiAlias,
+      insetPadding: const EdgeInsets.all(24),
+      child: SizedBox(
+        width: size.width.clamp(600, 960).toDouble(),
+        height: size.height.clamp(400, 680).toDouble(),
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 8, 10),
+            child: Row(children: [
+              Text('Налаштування', style: Theme.of(context).textTheme.titleLarge),
+              const Spacer(),
+              IconButton(
+                tooltip: 'Закрити',
+                icon: const Icon(Icons.close),
+                onPressed: () => Navigator.pop(context),
               ),
-
-              _section('Оновлення'),
-              Row(children: [
-                Expanded(
-                  child: TextField(
-                    controller: _updFolder,
-                    decoration: const InputDecoration(
-                      labelText: 'Тека з оновленнями, напр. G:\\Мій диск\\RECOM\\updates',
-                      border: OutlineInputBorder(),
-                      isDense: true,
+            ]),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SizedBox(
+                width: 220,
+                child: ListView(padding: const EdgeInsets.all(8), children: [
+                  for (var i = 0; i < _groups.length; i++) ...[
+                    if (i == 4) const Divider(height: 16),
+                    ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      selected: _group == i,
+                      selectedTileColor: scheme.secondaryContainer,
+                      selectedColor: scheme.onSecondaryContainer,
+                      leading: Icon(_groups[i].icon, size: 20),
+                      title: Text(_groups[i].title),
+                      onTap: () => setState(() {
+                        _group = i;
+                        _status = '';
+                      }),
+                    ),
+                  ],
+                ]),
+              ),
+              const VerticalDivider(width: 1),
+              Expanded(
+                child: Column(children: [
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(28, 20, 28, 20),
+                      children: _page(),
                     ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 90,
-                  child: TextField(
-                    controller: _updInterval,
-                    textAlign: TextAlign.center,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                        labelText: 'кожні, с', border: OutlineInputBorder(), isDense: true),
-                  ),
-                ),
-              ]),
-              const SizedBox(height: 6),
-              Text('Покладіть у теку архів recom-planner-windows-vX.Y.Z-buildN.zip з релізу — '
-                  'програма запропонує оновитися.', style: small),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.save_outlined),
-                label: const Text('Зберегти і перевірити'),
-                onPressed: _saveUpdates,
+                  if (_status.isNotEmpty)
+                    Container(
+                      width: double.infinity,
+                      color: scheme.secondaryContainer,
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                      child: SelectableText(_status),
+                    ),
+                ]),
               ),
-              if (_updStatus.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_updStatus)),
-
-              _section('Нагадування'),
-              Row(children: [
-                const Expanded(child: Text('Повторювати нагадування про прострочені задачі кожні')),
-                SizedBox(
-                  width: 70,
-                  child: TextField(
-                    controller: _overdue,
-                    textAlign: TextAlign.center,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
-                    onChanged: _saveOverdue,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                const Text('хв'),
-              ]),
-
-              _section('База задач'),
-              TextField(
-                controller: _db,
-                decoration: const InputDecoration(
-                  labelText: 'Шлях до файлу бази (.db) або теки',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Якщо файлу ще немає — поточні задачі скопіюються туди. Якщо є — відкриється він.\n'
-                'Не відкривайте одну базу з двох комп\'ютерів одночасно: для цього буде синхронізація.',
-                style: small,
-              ),
-              const SizedBox(height: 8),
-              Wrap(spacing: 8, children: [
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.storage),
-                  label: const Text('Застосувати'),
-                  onPressed: _applyDb,
-                ),
-                TextButton(
-                  onPressed: () => setState(() => _db.text = config.defaultDbPath),
-                  child: const Text('Стандартний шлях'),
-                ),
-              ]),
-              if (_dbStatus.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_dbStatus)),
-              const SizedBox(height: 4),
-              SelectableText('Зараз відкрито: ${store.dbPath}', style: small),
-
-              _section('Резервні копії в Google Диск (раз на добу, 14 останніх)'),
-              _googleSection(small),
-
-              _section('Резервні копії в локальну теку (раз на добу, 14 останніх)'),
-              TextField(
-                controller: _backup,
-                decoration: const InputDecoration(
-                  labelText: 'Тека, напр. G:\\Мій диск\\RECOM\\backup',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-                onChanged: (v) => store.setSetting('backup_folder', v.trim()),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.backup_outlined),
-                label: const Text('Зробити копію зараз'),
-                onPressed: _backupNow,
-              ),
-              if (_backupStatus.isNotEmpty)
-                Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(_backupStatus)),
-
-              const Divider(height: 32),
-              SelectableText('Версія $appVersion, збірка $appBuild\nНалаштування: ${config.configPath}',
-                  style: small),
-            ],
+            ]),
           ),
-        ),
-        ),
+        ]),
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Закрити')),
-      ],
     );
   }
 }

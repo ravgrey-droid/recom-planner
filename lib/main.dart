@@ -6,12 +6,12 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
 import 'package:tray_manager/tray_manager.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'build_info.dart';
 import 'config.dart';
 import 'db.dart';
-import 'gdrive.dart';
 import 'models.dart';
 import 'notifier.dart';
 import 'ui/format.dart';
@@ -93,13 +93,9 @@ Future<void> main(List<String> args) async {
   notifier.start();
   updater = Updater(onFound: _askUpdate);
   updater.restart();
-  Future<void> backups() async {
-    await store.autoBackup().catchError((_) {});
-    await gdrive.autoBackup(store).catchError((_) {});
-  }
-
-  unawaited(backups());
-  Timer.periodic(const Duration(hours: 1), (_) => backups());
+  final backupPrompt = BackupPrompt(store);
+  Timer.periodic(const Duration(seconds: 30), (_) => backupPrompt.check());
+  Future.delayed(const Duration(seconds: 5), backupPrompt.check);
 }
 
 Future<void> _askUpdate(UpdateInfo u) async {
@@ -130,6 +126,93 @@ Future<void> _askUpdate(UpdateInfo u) async {
   }
 }
 
+Future<void> quitApp() async {
+  await trayManager.destroy();
+  await windowManager.setPreventClose(false);
+  await windowManager.destroy();
+  exit(0);
+}
+
+/// Щодня в заданий час (за замовчуванням 17:55) пропонує зробити резервну копію.
+/// Якщо комп був вимкнений — запитає після запуску того ж дня.
+class BackupPrompt {
+  final Store store;
+  BackupPrompt(this.store);
+  bool _busy = false;
+  DateTime? _snoozedUntil;
+
+  static String dayKey(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  Future<void> check() async {
+    if (_busy || !config.backupPrompt) return;
+    final now = DateTime.now();
+    final parts = config.backupPromptTime.split(':');
+    final at = DateTime(now.year, now.month, now.day, int.parse(parts[0]), int.parse(parts[1]));
+    if (now.isBefore(at)) return;
+    if (config.backupPromptDone == dayKey(now)) return;
+    if (_snoozedUntil != null && now.isBefore(_snoozedUntil!)) return;
+    final last = await store.lastBackup();
+    if (last != null && !last.isBefore(at)) return; // уже зробили після часу пропозиції
+
+    _busy = true;
+    try {
+      final folder = await store.getSetting('backup_folder') ?? '';
+      final answer = await presentOnTop<String>((c) => AlertDialog(
+            icon: const Icon(Icons.backup_outlined, size: 40),
+            title: const Text('Резервна копія'),
+            content: Text('Зробити резервну копію задач?\n\n'
+                '${folder.isEmpty ? 'Теку ще не вибрано — програма запитає її.' : 'Тека: $folder'}'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, 'no'), child: const Text('НІ')),
+              OutlinedButton(
+                  onPressed: () => Navigator.pop(c, 'later'), child: const Text('ЧЕРЕЗ 30 ХВ')),
+              FilledButton(
+                  autofocus: true, onPressed: () => Navigator.pop(c, 'ok'), child: const Text('ОК')),
+            ],
+          ));
+      switch (answer) {
+        case 'ok':
+          var f = folder;
+          if (f.isEmpty || !Directory(f).existsSync()) {
+            f = await getDirectoryPath(confirmButtonText: 'Вибрати') ?? '';
+            if (f.isEmpty) {
+              _snoozedUntil = DateTime.now().add(const Duration(minutes: 30));
+              return;
+            }
+            await store.setSetting('backup_folder', f);
+          }
+          try {
+            final path = await store.backupToFolder(f);
+            config.backupPromptDone = dayKey(DateTime.now());
+            await config.save();
+            await presentOnTop<void>((c) => AlertDialog(
+                  title: const Text('Готово'),
+                  content: Text('Копію збережено:\n$path'),
+                  actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+                ));
+          } catch (e) {
+            await presentOnTop<void>((c) => AlertDialog(
+                  title: const Text('Не вдалося зробити копію'),
+                  content: Text('$e'),
+                  actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+                ));
+            _snoozedUntil = DateTime.now().add(const Duration(minutes: 30));
+          }
+          break;
+        case 'no':
+          config.backupPromptDone = dayKey(DateTime.now());
+          await config.save();
+          break;
+        default:
+          _snoozedUntil = DateTime.now().add(const Duration(minutes: 30));
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+}
+
 Future<void> showWindow() async {
   await windowManager.show();
   if (await windowManager.isMinimized()) await windowManager.restore();
@@ -157,10 +240,20 @@ class _PlannerAppState extends State<PlannerApp> with WindowListener {
     super.dispose();
   }
 
-  /// Хрестик ховає вікно в трей — нагадування працюють далі.
+  /// Хрестик: ховає в трей (нагадування працюють далі) або закриває програму — за налаштуванням.
   @override
   void onWindowClose() async {
-    await windowManager.hide();
+    if (config.closeToTray) {
+      await windowManager.hide();
+    } else {
+      await quitApp();
+    }
+  }
+
+  /// «Згорнути» — в трей, якщо так вибрано в налаштуваннях.
+  @override
+  void onWindowMinimize() async {
+    if (config.minimizeToTray) await windowManager.hide();
   }
 
   @override
@@ -297,10 +390,7 @@ class Tray with TrayListener {
         quickAdd.value++;
         break;
       case 'exit':
-        await trayManager.destroy();
-        await windowManager.setPreventClose(false);
-        await windowManager.destroy();
-        exit(0);
+        await quitApp();
       default:
         final key = menuItem.key ?? '';
         if (key.startsWith('task:')) {

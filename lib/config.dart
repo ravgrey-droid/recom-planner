@@ -44,23 +44,30 @@ class Config {
   int get overdueRepeatMin => ((_data['overdue_repeat_min'] as num?) ?? 5).toInt().clamp(1, 1440);
   set overdueRepeatMin(int v) => _data['overdue_repeat_min'] = v;
 
-  // ---- Google Диск ----
-  String _s(String k) => (_data[k] as String?) ?? '';
-  String get gClientId => _s('g_client_id').trim();
-  set gClientId(String v) => _data['g_client_id'] = v.trim();
-  String get gClientSecret => _s('g_client_secret').trim();
-  set gClientSecret(String v) => _data['g_client_secret'] = v.trim();
-  String get gRefreshToken => _s('g_refresh_token');
-  set gRefreshToken(String v) => _data['g_refresh_token'] = v;
-  String get gEmail => _s('g_email');
-  set gEmail(String v) => _data['g_email'] = v;
-  String get gFolderId => _s('g_folder_id');
-  set gFolderId(String v) => _data['g_folder_id'] = v;
-  String get gFolderName =>
-      _s('g_folder_name').trim().isEmpty ? 'RECOM Планувальник — резервні копії' : _s('g_folder_name').trim();
-  set gFolderName(String v) => _data['g_folder_name'] = v.trim();
-  int get gLastBackup => ((_data['g_last_backup'] as num?) ?? 0).toInt();
-  set gLastBackup(int v) => _data['g_last_backup'] = v;
+  bool _b(String k, bool def) => (_data[k] as bool?) ?? def;
+
+  /// «Згорнути» ховає вікно в трей (без кнопки на панелі завдань).
+  bool get minimizeToTray => _b('minimize_to_tray', true);
+  set minimizeToTray(bool v) => _data['minimize_to_tray'] = v;
+
+  /// «Закрити» ховає в трей; інакше — повний вихід.
+  bool get closeToTray => _b('close_to_tray', true);
+  set closeToTray(bool v) => _data['close_to_tray'] = v;
+
+  /// Щоденна пропозиція зробити резервну копію.
+  bool get backupPrompt => _b('backup_prompt', true);
+  set backupPrompt(bool v) => _data['backup_prompt'] = v;
+
+  /// Час пропозиції, "HH:MM".
+  String get backupPromptTime {
+    final v = (_data['backup_prompt_time'] as String?) ?? '17:55';
+    return RegExp(r'^\d{1,2}:\d{2}$').hasMatch(v) ? v : '17:55';
+  }
+  set backupPromptTime(String v) => _data['backup_prompt_time'] = v;
+
+  /// День (yyyy-mm-dd), за який пропозицію вже оброблено.
+  String get backupPromptDone => (_data['backup_prompt_done'] as String?) ?? '';
+  set backupPromptDone(String v) => _data['backup_prompt_done'] = v;
 
   /// Збірка, від якої користувач відмовився («Ні»).
   int get skippedBuild => ((_data['skipped_build'] as num?) ?? 0).toInt();

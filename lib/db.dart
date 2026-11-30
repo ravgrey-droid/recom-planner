@@ -222,16 +222,10 @@ class Store extends ChangeNotifier {
     }
   }
 
-  /// Автоматична копія раз на добу, якщо задано папку.
-  Future<void> autoBackup() async {
-    final folder = await getSetting('backup_folder');
-    if (folder == null || folder.isEmpty || !Directory(folder).existsSync()) return;
-    final last = int.tryParse(await getSetting('backup_last') ?? '') ?? 0;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    if (now - last < const Duration(hours: 24).inMilliseconds) return;
-    await backupTo(folder);
-    await setSetting('backup_last', '$now');
-    // Лишаємо 14 останніх копій.
+  /// Копія в теку + прибирання старих (лишаємо 14) + запам'ятати час.
+  Future<String> backupToFolder(String folder) async {
+    final path = await backupTo(folder);
+    await setSetting('backup_last', '${DateTime.now().millisecondsSinceEpoch}');
     final files = Directory(folder)
         .listSync()
         .whereType<File>()
@@ -243,6 +237,12 @@ class Store extends ChangeNotifier {
         files[i].deleteSync();
       } catch (_) {}
     }
+    return path;
+  }
+
+  Future<DateTime?> lastBackup() async {
+    final v = int.tryParse(await getSetting('backup_last') ?? '');
+    return v == null ? null : DateTime.fromMillisecondsSinceEpoch(v);
   }
 
   /// Копія бази у вказану папку (для резервних копій, напр. у папку Google Диска).
