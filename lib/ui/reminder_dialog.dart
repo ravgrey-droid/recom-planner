@@ -6,16 +6,17 @@ import 'confirm.dart';
 import 'format.dart';
 import 'postpone.dart';
 
-/// Вікно нагадувань: список задач, у кожної свої кнопки «Відкласти» і «Виконати»;
+/// Вміст вікна нагадувань: список задач, у кожної свої «Відкласти» і «Виконати»;
 /// загальна кнопка «OK» закриває вікно. Нові нагадування додаються в цей самий список.
-class ReminderListDialog extends StatelessWidget {
+class ReminderPanel extends StatelessWidget {
   final Store store;
   final ValueNotifier<List<String>> ids;
-  const ReminderListDialog({super.key, required this.store, required this.ids});
+  final VoidCallback onClose;
+  const ReminderPanel({super.key, required this.store, required this.ids, required this.onClose});
 
-  void _remove(BuildContext context, String id) {
+  void _remove(String id) {
     ids.value = [...ids.value]..remove(id);
-    if (ids.value.isEmpty && context.mounted) Navigator.pop(context);
+    if (ids.value.isEmpty) onClose();
   }
 
   @override
@@ -34,37 +35,43 @@ class ReminderListDialog extends StatelessWidget {
             return o != 0 ? o : b.priority.index - a.priority.index;
           });
         final anyLate = tasks.any((t) => t.isOverdue(now));
-        return AlertDialog(
-          icon: Icon(Icons.notifications_active,
-              size: 40, color: anyLate ? Colors.red : Theme.of(context).colorScheme.primary),
-          title: Text(tasks.length > 1 ? 'Нагадування (${tasks.length})' : 'Нагадування'),
-          content: SizedBox(
-            width: 640,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 520),
-              child: SingleChildScrollView(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  for (final t in tasks)
-                    _ReminderRow(
-                      key: ValueKey(t.id),
-                      store: store,
-                      task: t,
-                      onHandled: () => _remove(context, t.id),
-                    ),
-                ]),
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+          child: Column(children: [
+            Row(children: [
+              Icon(Icons.notifications_active,
+                  size: 32, color: anyLate ? Colors.red : Theme.of(context).colorScheme.primary),
+              const SizedBox(width: 12),
+              Text(tasks.length > 1 ? 'Нагадування (${tasks.length})' : 'Нагадування',
+                  style: Theme.of(context).textTheme.titleLarge),
+            ]),
+            const SizedBox(height: 12),
+            Expanded(
+              child: tasks.isEmpty
+                  ? const Center(child: Text('Нагадувань немає'))
+                  : ListView(children: [
+                      for (final t in tasks)
+                        _ReminderRow(
+                          key: ValueKey(t.id),
+                          store: store,
+                          task: t,
+                          onHandled: () => _remove(t.id),
+                        ),
+                    ]),
+            ),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton(
+                autofocus: true,
+                onPressed: onClose,
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 24),
+                  child: Text('OK'),
+                ),
               ),
             ),
-          ),
-          actions: [
-            FilledButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(context),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 24),
-                child: Text('OK'),
-              ),
-            ),
-          ],
+          ]),
         );
       },
     );

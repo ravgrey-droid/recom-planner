@@ -86,6 +86,8 @@ class Store extends ChangeNotifier {
         },
       ),
     );
+    // Базу можуть одночасно писати основна програма і вікно нагадувань — чекати, а не падати.
+    await _db.rawQuery('PRAGMA busy_timeout = 5000');
     await reload();
   }
 

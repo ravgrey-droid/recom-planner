@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import 'package:tray_manager/tray_manager.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'alert_window.dart';
 import 'build_info.dart';
 import 'config.dart';
 import 'db.dart';
@@ -16,28 +18,29 @@ import 'models.dart';
 import 'notifier.dart';
 import 'ui/format.dart';
 import 'ui/home.dart';
-import 'ui/reminder_dialog.dart';
 import 'ui/topmost.dart';
 import 'updater.dart';
 
 const appTitle = 'RECOM Планувальник';
-const _instancePort = 47831; // локальний порт: лише один екземпляр програми
 
 final openTask = ValueNotifier<String?>(null);
 final quickAdd = ValueNotifier<int>(0);
-late final AlertCenter alerts;
+final alerts = AlertBridge();
+Store? _mainStore;
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Окремий процес — вікно нагадувань поверх усіх.
+  if (args.contains('--alerts')) return runAlertsApp(args);
   final startHidden = args.contains('--hidden');
 
   // Якщо програма вже запущена — попросити її показати вікно і вийти.
   ServerSocket? server;
   try {
-    server = await ServerSocket.bind(InternetAddress.loopbackIPv4, _instancePort);
+    server = await ServerSocket.bind(InternetAddress.loopbackIPv4, mainPort);
   } catch (_) {
     try {
-      final s = await Socket.connect(InternetAddress.loopbackIPv4, _instancePort,
+      final s = await Socket.connect(InternetAddress.loopbackIPv4, mainPort,
           timeout: const Duration(seconds: 2));
       s.write('show');
       await s.flush();
@@ -46,7 +49,13 @@ Future<void> main(List<String> args) async {
     exit(0);
   }
   server.listen((sock) {
-    sock.listen((_) => showWindow(), onDone: sock.destroy, onError: (_) => sock.destroy());
+    sock.cast<List<int>>().transform(utf8.decoder).listen((msg) {
+      if (msg.trim() == 'reload') {
+        _mainStore?.reload(); // вікно нагадувань змінило задачі
+      } else {
+        showWindow();
+      }
+    }, onDone: sock.destroy, onError: (_) => sock.destroy());
   });
 
   await initializeDateFormatting('uk');
@@ -84,7 +93,7 @@ Future<void> main(List<String> args) async {
     args: ['--hidden'],
   );
 
-  alerts = AlertCenter(store);
+  _mainStore = store;
   final notifier = Notifier(store, onAlert: alerts.push);
 
   runApp(PlannerApp(store: store));
@@ -114,6 +123,7 @@ Future<void> _askUpdate(UpdateInfo u) async {
       ));
   switch (answer) {
     case 'ok':
+      await AlertBridge.closeWindow();
       await Updater.install(u);
       await trayManager.destroy();
       exit(0);
@@ -279,35 +289,6 @@ class _PlannerAppState extends State<PlannerApp> with WindowListener {
   }
 }
 
-/// Одне вікно нагадувань поверх усіх: нові задачі додаються в список уже відкритого вікна.
-class AlertCenter {
-  final Store store;
-  final ids = ValueNotifier<List<String>>([]);
-  bool _open = false;
-  AlertCenter(this.store);
-
-  void push(String taskId) {
-    if (!ids.value.contains(taskId)) ids.value = [...ids.value, taskId];
-    if (!_open) _show();
-  }
-
-  Future<void> _show() async {
-    _open = true;
-    try {
-      await presentOnTop<void>((_) => ReminderListDialog(store: store, ids: ids));
-    } finally {
-      final shown = ids.value;
-      ids.value = [];
-      _open = false;
-      // що настало, поки вікно було відкрите, вважаємо показаним
-      for (final id in shown) {
-        final t = store.taskById(id);
-        if (t != null) await store.markNotified(t);
-      }
-    }
-  }
-}
-
 /// Іконка в системному треї з меню.
 class Tray with TrayListener {
   static final _inst = Tray._();
@@ -390,6 +371,7 @@ class Tray with TrayListener {
         quickAdd.value++;
         break;
       case 'exit':
+        await AlertBridge.closeWindow();
         await quitApp();
       default:
         final key = menuItem.key ?? '';
