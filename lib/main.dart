@@ -41,9 +41,19 @@ Future<void> main(List<String> args) async {
 
   // Якщо програма вже запущена — попросити її показати вікно і вийти.
   ServerSocket? server;
+  // Після оновлення стара версія ще може завершуватися — чекаємо, поки звільнить порт.
+  final afterUpdate = args.contains('--after-update');
+  for (var i = 0; afterUpdate && i < 30 && server == null; i++) {
+    try {
+      server = await ServerSocket.bind(InternetAddress.loopbackIPv4, mainPort);
+    } catch (_) {
+      await Future.delayed(const Duration(milliseconds: 500));
+    }
+  }
   try {
-    server = await ServerSocket.bind(InternetAddress.loopbackIPv4, mainPort);
+    server ??= await ServerSocket.bind(InternetAddress.loopbackIPv4, mainPort);
   } catch (_) {
+    Log.i('Програма вже запущена — показую її вікно і виходжу');
     try {
       final s = await Socket.connect(InternetAddress.loopbackIPv4, mainPort,
           timeout: const Duration(seconds: 2));
@@ -69,6 +79,7 @@ Future<void> main(List<String> args) async {
   await config.load();
   Log.debugOn = config.debug || args.contains('--debug');
   Log.i('Старт $appVersion (збірка $appBuild), args=$args, налагодження=${Log.debugOn}');
+  if (afterUpdate) Log.i('Запущено після оновлення');
   final brokenSession = await CrashGuard.start();
   overdueRepeat = Duration(minutes: config.overdueRepeatMin);
   final store = Store();
@@ -195,10 +206,24 @@ Future<void> _askUpdate(UpdateInfo u) async {
   switch (answer) {
     case 'ok':
       Log.i('Оновлення до ${u.name}');
-      await AlertBridge.closeWindow();
-      await Updater.install(u);
+      try {
+        final prepared = await Updater.prepare(u);
+        await AlertBridge.closeWindow();
+        await Updater.launch(prepared);
+      } catch (e, st) {
+        Log.e('Оновлення не вдалося', e, st);
+        await presentOnTop<void>((c) => AlertDialog(
+              icon: const Icon(Icons.error_outline, size: 40, color: Colors.red),
+              title: const Text('Не вдалося оновити'),
+              content: SelectableText('$e\n\nДеталі — у журналі: ${Log.todayFile}'),
+              actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+            ));
+        updater.postpone(u, const Duration(hours: 1));
+        return;
+      }
       CrashGuard.markClean('оновлення');
-      await trayManager.destroy();
+      // не чекати на трей довше 2 с — програма має завершитися, щоб скрипт замінив файли
+      await trayManager.destroy().timeout(const Duration(seconds: 2), onTimeout: () {});
       exit(0);
     case 'no':
       config.skippedBuild = u.build;

@@ -1,11 +1,16 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
 import 'build_info.dart';
 import 'config.dart';
+import 'log.dart';
+
+class PreparedUpdate {
+  final String script, staging, appDir, exe;
+  PreparedUpdate(this.script, this.staging, this.appDir, this.exe);
+}
 
 class UpdateInfo {
   final File file;
@@ -76,23 +81,69 @@ class Updater {
     }
   }
 
-  /// Запускає PowerShell-скрипт, який дочекається закриття програми, розпакує архів поверх
-  /// теки програми і запустить її знову. Після виклику програма має завершитися.
-  static Future<void> install(UpdateInfo u) async {
-    final appDir = File(Platform.resolvedExecutable).parent.path;
+  /// Готує оновлення: копіює архів локально, розпаковує в тимчасову теку і перевіряє вміст.
+  /// Усі помилки на цьому кроці — винятки з поясненням (показуються користувачу).
+  static Future<PreparedUpdate> prepare(UpdateInfo u) async {
+    final exe = Platform.resolvedExecutable;
+    final appDir = File(exe).parent.path;
+    Log.i('Оновлення: підготовка ${u.name}, тека програми $appDir');
     final tmp = await Directory.systemTemp.createTemp('recom-update-');
-    // Копіюємо архів локально — щоб не залежати від синхронізації Диска під час розпакування.
     final zip = await u.file.copy(p.join(tmp.path, u.name));
-    final script = File(p.join(tmp.path, 'update.ps1'));
-    const ps = r'''
-param([string]$Zip, [string]$Dest, [string]$Exe, [int]$AppPid)
-$ErrorActionPreference = 'Stop'
-try { Wait-Process -Id $AppPid -Timeout 30 -ErrorAction SilentlyContinue } catch {}
-Start-Sleep -Milliseconds 500
-$ok = $false
-for ($i = 0; $i -lt 10 -and -not $ok; $i++) {
-  try { Expand-Archive -LiteralPath $Zip -DestinationPath $Dest -Force; $ok = $true }
-  catch { Start-Sleep -Seconds 1 }
+    final staging = Directory(p.join(tmp.path, 'files'));
+    await staging.create();
+
+    // Розпакування: вбудований у Windows tar, запасний варіант — PowerShell.
+    // саме системний tar (Git/MSYS tar на PATH не вміє zip)
+    final sysTar = p.join(Platform.environment['SystemRoot'] ?? r'C:\Windows', 'System32', 'tar.exe');
+    var r = await Process.run(File(sysTar).existsSync() ? sysTar : 'tar', ['-xf', zip.path, '-C', staging.path]);
+    Log.d('tar: код ${r.exitCode} ${r.stderr}');
+    if (r.exitCode != 0 || !File(p.join(staging.path, p.basename(exe))).existsSync()) {
+      r = await Process.run('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        'Expand-Archive -LiteralPath \$args[0] -DestinationPath \$args[1] -Force',
+        zip.path, staging.path,
+      ]);
+      Log.d('Expand-Archive: код ${r.exitCode} ${r.stderr}');
+    }
+    final newExe = File(p.join(staging.path, p.basename(exe)));
+    if (!newExe.existsSync()) {
+      throw 'В архіві не знайдено ${p.basename(exe)} — архів пошкоджений або ще не докачався.\n'
+          'tar/PowerShell: ${r.stderr}';
+    }
+
+    // Скрипт заміни файлів: лише ASCII, усі шляхи — аргументами (кирилиця в шляхах не страшна).
+    final script = File(p.join(tmp.path, 'update.cmd'));
+    await script.writeAsString(r'''@echo off
+set "APPPID=%~1"
+set "SRC=%~2"
+set "DST=%~3"
+set "EXE=%~4"
+set "LOG=%~5"
+echo %date% %time% update: waiting for pid %APPPID% >> "%LOG%"
+for /L %%i in (1,1,60) do (
+  tasklist /FI "PID eq %APPPID%" 2>nul | find " %APPPID% " >nul || goto copy
+  ping -n 2 127.0.0.1 >nul
+)
+echo %date% %time% update: process still running, copying anyway >> "%LOG%"
+:copy
+robocopy "%SRC%" "%DST%" /E /R:20 /W:1 /NP /NFL /NDL >> "%LOG%"
+echo %date% %time% update: robocopy exit code %ERRORLEVEL% >> "%LOG%"
+start "" "%EXE%" --after-update
+echo %date% %time% update: started new version >> "%LOG%"
+'''.replaceAll('\n', '\r\n')); // cmd потребує CRLF, інакше goto може не знайти мітку
+    return PreparedUpdate(script.path, staging.path, appDir, exe);
+  }
+
+  /// Запустити заміну файлів. Після виклику програма має одразу завершитися.
+  static Future<void> launch(PreparedUpdate u) async {
+    final log = p.join(Log.dir, 'update.log');
+    Log.i('Оновлення: запуск скрипта, журнал $log');
+    await Process.start(
+      'cmd.exe',
+      ['/c', u.script, '$pid', u.staging, u.appDir, u.exe, log],
+      mode: ProcessStartMode.detached,
+    );
+  }
 }
 Start-Process -FilePath $Exe
 ''';
