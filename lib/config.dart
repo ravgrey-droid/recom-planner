@@ -69,6 +69,10 @@ class Config {
   String get backupPromptDone => (_data['backup_prompt_done'] as String?) ?? '';
   set backupPromptDone(String v) => _data['backup_prompt_done'] = v;
 
+  /// Режим налагодження — детальні логи.
+  bool get debug => _b('debug', false);
+  set debug(bool v) => _data['debug'] = v;
+
   /// Збірка, від якої користувач відмовився («Ні»).
   int get skippedBuild => ((_data['skipped_build'] as num?) ?? 0).toInt();
   set skippedBuild(int v) => _data['skipped_build'] = v;

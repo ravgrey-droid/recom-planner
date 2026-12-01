@@ -7,6 +7,7 @@ import 'package:launch_at_startup/launch_at_startup.dart';
 import '../build_info.dart';
 import '../config.dart';
 import '../db.dart';
+import '../log.dart';
 import '../models.dart';
 import '../updater.dart';
 
@@ -31,6 +32,7 @@ const _groups = [
   _Group('Резервні копії', Icons.backup_outlined),
   _Group('База задач', Icons.storage_outlined),
   _Group('Оновлення', Icons.system_update_alt),
+  _Group('Діагностика', Icons.bug_report_outlined),
   _Group('Про програму', Icons.info_outline),
 ];
 
@@ -394,6 +396,39 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 FilledButton.tonal(onPressed: _checkUpdates, child: const Text('Перевірити'))),
           ]),
         ];
+      case 5:
+        return [
+          _header('Діагностика'),
+          ..._withDividers([
+            _row('Режим налагодження',
+                'Детальні логи: нагадування, трей, вікна, збереження задач, пульс щохвилини. '
+                    'Помилки і збої пишуться завжди',
+                Switch(
+                  value: config.debug,
+                  onChanged: (v) async {
+                    config.debug = v;
+                    Log.debugOn = v;
+                    await _saveConfig();
+                    Log.i('Режим налагодження: $v');
+                    setState(() {});
+                  },
+                )),
+            _row('Журнали', 'Зберігаються ${Log.keepDays} днів. Сьогоднішній: ${Log.todayFile}',
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.folder_open),
+                  label: const Text('Відкрити теку'),
+                  onPressed: () => Process.start('explorer.exe', [Log.dir]),
+                )),
+            _row('Перевірити журнал', 'Записати тестове повідомлення і відкрити сьогоднішній журнал',
+                FilledButton.tonal(
+                  onPressed: () {
+                    Log.i('Тест журналу з налаштувань');
+                    Process.start('notepad.exe', [Log.todayFile]);
+                  },
+                  child: const Text('Відкрити журнал'),
+                )),
+          ]),
+        ];
       default:
         return [
           _header('Про програму'),
@@ -436,7 +471,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 width: 220,
                 child: ListView(padding: const EdgeInsets.all(8), children: [
                   for (var i = 0; i < _groups.length; i++) ...[
-                    if (i == 4) const Divider(height: 16),
+                    if (i == 4 || i == 6) const Divider(height: 16),
                     ListTile(
                       dense: true,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -14,6 +15,7 @@ import 'alert_window.dart';
 import 'build_info.dart';
 import 'config.dart';
 import 'db.dart';
+import 'log.dart';
 import 'models.dart';
 import 'notifier.dart';
 import 'ui/format.dart';
@@ -30,8 +32,11 @@ Store? _mainStore;
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  final isAlerts = args.contains('--alerts');
+  await Log.init(isAlerts ? 'alerts' : 'main');
+  installErrorHandlers();
   // Окремий процес — вікно нагадувань поверх усіх.
-  if (args.contains('--alerts')) return runAlertsApp(args);
+  if (isAlerts) return runAlertsApp(args);
   final startHidden = args.contains('--hidden');
 
   // Якщо програма вже запущена — попросити її показати вікно і вийти.
@@ -50,6 +55,7 @@ Future<void> main(List<String> args) async {
   }
   server.listen((sock) {
     sock.cast<List<int>>().transform(utf8.decoder).listen((msg) {
+      Log.d('сокет: ${msg.trim()}');
       if (msg.trim() == 'reload') {
         _mainStore?.reload(); // вікно нагадувань змінило задачі
       } else {
@@ -61,14 +67,19 @@ Future<void> main(List<String> args) async {
   await initializeDateFormatting('uk');
 
   await config.load();
+  Log.debugOn = config.debug || args.contains('--debug');
+  Log.i('Старт $appVersion (збірка $appBuild), args=$args, налагодження=${Log.debugOn}');
+  final brokenSession = await CrashGuard.start();
   overdueRepeat = Duration(minutes: config.overdueRepeatMin);
   final store = Store();
   try {
     await store.open(config.dbPath);
-  } catch (_) {
+  } catch (e, st) {
     // вказана база недоступна (напр. диск не підключено) — відкриваємо стандартну
+    Log.e('Не вдалося відкрити базу ${config.dbPath}, відкриваю стандартну', e, st);
     await store.open(config.defaultDbPath);
   }
+  Log.i('База: ${store.dbPath}, задач: ${store.tasks.length}');
 
   await windowManager.ensureInitialized();
   await windowManager.waitUntilReadyToShow(
@@ -105,6 +116,66 @@ Future<void> main(List<String> args) async {
   final backupPrompt = BackupPrompt(store);
   Timer.periodic(const Duration(seconds: 30), (_) => backupPrompt.check());
   Future.delayed(const Duration(seconds: 5), backupPrompt.check);
+
+  // Пульс у журналі: за ним видно, коли саме процес перестав працювати.
+  Timer.periodic(const Duration(minutes: 1), (_) {
+    Log.d('пульс: пам\'ять ${(ProcessInfo.currentRss / 1048576).toStringAsFixed(0)} МБ, '
+        'задач ${store.tasks.length}');
+  });
+
+  if (brokenSession != null) {
+    Future.delayed(const Duration(seconds: 3), () => _reportBrokenSession(brokenSession));
+  }
+}
+
+/// Перехоплення всіх помилок Dart/Flutter у журнал.
+void installErrorHandlers() {
+  FlutterError.onError = (details) {
+    Log.e('Помилка Flutter: ${details.exceptionAsString()}', null, details.stack);
+    FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    Log.e('Неперехоплена помилка', error, stack);
+    return true; // не завершувати програму
+  };
+}
+
+/// Минулий сеанс обірвався: дописати в журнал дані Windows і показати повідомлення.
+Future<void> _reportBrokenSession(DateTime started) async {
+  final report = await CrashGuard.windowsReport(started);
+  Log.i('Звіт Windows про попередній сеанс:\n$report');
+  DateTime? boot;
+  final m = RegExp(r'BOOT=(\S+)').firstMatch(report);
+  if (m != null) boot = DateTime.tryParse(m.group(1)!);
+  final rebooted = boot != null && boot.isAfter(started);
+  final crashed = report.contains('----');
+  if (rebooted && !crashed) {
+    Log.i('Схоже, комп\'ютер перезавантажувався/вимикався — не збій');
+    return;
+  }
+  final answer = await presentOnTop<String>((c) => AlertDialog(
+        icon: const Icon(Icons.warning_amber, size: 40, color: Colors.orange),
+        title: const Text('Програма минулого разу аварійно закрилась'),
+        content: Text('Сеанс від ${started.toString().substring(0, 16)} завершився не штатно.\n'
+            '${crashed ? 'Windows зафіксувала збій програми — деталі в журналі.' : 'Windows не має запису про збій (можливо, процес зняли або вимкнули живлення).'}\n\n'
+            'Журнал: ${Log.todayFile}\n\n'
+            '${Log.debugOn ? '' : 'Щоб наступного разу зібрати більше даних, увімкніть детальні логи.'}'),
+        actions: [
+          if (!Log.debugOn)
+            OutlinedButton(
+                onPressed: () => Navigator.pop(c, 'debug'), child: const Text('Увімкнути детальні логи')),
+          OutlinedButton(onPressed: () => Navigator.pop(c, 'open'), child: const Text('Відкрити теку логів')),
+          FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK')),
+        ],
+      ));
+  if (answer == 'debug') {
+    config.debug = true;
+    Log.debugOn = true;
+    await config.save();
+    Log.i('Детальні логи увімкнено');
+  } else if (answer == 'open') {
+    await Process.start('explorer.exe', [Log.dir]);
+  }
 }
 
 Future<void> _askUpdate(UpdateInfo u) async {
@@ -123,8 +194,10 @@ Future<void> _askUpdate(UpdateInfo u) async {
       ));
   switch (answer) {
     case 'ok':
+      Log.i('Оновлення до ${u.name}');
       await AlertBridge.closeWindow();
       await Updater.install(u);
+      CrashGuard.markClean('оновлення');
       await trayManager.destroy();
       exit(0);
     case 'no':
@@ -137,6 +210,7 @@ Future<void> _askUpdate(UpdateInfo u) async {
 }
 
 Future<void> quitApp() async {
+  CrashGuard.markClean('вихід');
   await trayManager.destroy();
   await windowManager.setPreventClose(false);
   await windowManager.destroy();
@@ -253,6 +327,7 @@ class _PlannerAppState extends State<PlannerApp> with WindowListener {
   /// Хрестик: ховає в трей (нагадування працюють далі) або закриває програму — за налаштуванням.
   @override
   void onWindowClose() async {
+    Log.d('вікно: закрити (в трей=${config.closeToTray})');
     if (config.closeToTray) {
       await windowManager.hide();
     } else {
@@ -263,6 +338,7 @@ class _PlannerAppState extends State<PlannerApp> with WindowListener {
   /// «Згорнути» — в трей, якщо так вибрано в налаштуваннях.
   @override
   void onWindowMinimize() async {
+    Log.d('вікно: згорнути (в трей=${config.minimizeToTray})');
     if (config.minimizeToTray) await windowManager.hide();
   }
 
@@ -355,13 +431,17 @@ class Tray with TrayListener {
   }
 
   @override
-  void onTrayIconMouseDown() => showWindow();
+  void onTrayIconMouseDown() {
+    Log.d('трей: клік');
+    showWindow();
+  }
 
   @override
   void onTrayIconRightMouseDown() => trayManager.popUpContextMenu();
 
   @override
   void onTrayMenuItemClick(MenuItem menuItem) async {
+    Log.d('трей: меню ${menuItem.key}');
     switch (menuItem.key) {
       case 'show':
         await showWindow();

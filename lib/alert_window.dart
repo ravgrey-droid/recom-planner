@@ -10,6 +10,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'config.dart';
 import 'db.dart';
+import 'log.dart';
 import 'models.dart';
 import 'ui/reminder_dialog.dart';
 
@@ -50,7 +51,11 @@ class AlertBridge {
     if (_pending.isEmpty) return;
     final ids = List.of(_pending);
     _pending.clear();
-    if (await _send(alertPort, 'ids:${ids.join(',')}')) return;
+    if (await _send(alertPort, 'ids:${ids.join(',')}')) {
+      Log.d('нагадування: додано у відкрите вікно ${ids.length}');
+      return;
+    }
+    Log.d('нагадування: запуск вікна для ${ids.length}');
     await Process.start(
       Platform.resolvedExecutable,
       ['--alerts', ...ids],
@@ -79,6 +84,8 @@ Future<void> runAlertsApp(List<String> args) async {
 
   await initializeDateFormatting('uk');
   await config.load();
+  Log.debugOn = config.debug;
+  Log.i('Вікно нагадувань: $initial');
   overdueRepeat = Duration(minutes: config.overdueRepeatMin);
   final store = Store();
   try {
@@ -146,6 +153,7 @@ Future<void> _fitAndFocus(int n) async {
 
 /// Закрити вікно: позначити показані нагадування і сказати основній програмі оновитися.
 Future<void> _closeAlerts(Store store, List<String> shown) async {
+  Log.d('вікно нагадувань закрито');
   for (final id in shown) {
     final t = store.taskById(id);
     if (t != null) await store.markNotified(t);

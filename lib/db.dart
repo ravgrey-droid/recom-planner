@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
+import 'log.dart';
 import 'models.dart';
 
 const _uuid = Uuid();
@@ -138,6 +139,7 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> save(Task t) async {
+    Log.d('зберегти: "${t.title}" due=${t.due} done=${t.done} del=${t.deleted} snooze=${t.snoozeUntil}');
     t.updatedAt = DateTime.now();
     await _db.insert('tasks', t.toRow(), conflictAlgorithm: ConflictAlgorithm.replace);
     await reload();
