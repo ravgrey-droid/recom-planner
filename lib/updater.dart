@@ -145,26 +145,6 @@ echo %date% %time% update: started new version >> "%LOG%"
     );
   }
 }
-Start-Process -FilePath $Exe
-''';
-    // BOM — щоб PowerShell 5 правильно прочитав UTF-8.
-    await script.writeAsBytes([0xEF, 0xBB, 0xBF, ...utf8.encode(ps)]);
-    await Process.start(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-ExecutionPolicy', 'Bypass',
-        '-WindowStyle', 'Hidden',
-        '-File', script.path,
-        '-Zip', zip.path,
-        '-Dest', appDir,
-        '-Exe', Platform.resolvedExecutable,
-        '-AppPid', '$pid',
-      ],
-      mode: ProcessStartMode.detached,
-    );
-  }
-}
 
 /// Створюється в main().
 late final Updater updater;
