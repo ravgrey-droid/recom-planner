@@ -17,6 +17,18 @@ class Space {
 }
 
 /// Важливість задачі.
+/// Вид запису: справа (з відміткою «виконано») або подія (лише нагадує).
+enum Kind { todo, event }
+
+const kindLabels = {Kind.todo: 'Справа', Kind.event: 'Подія'};
+
+/// Нагадування для нової події за замовчуванням.
+const eventStagesAllDay = [1440, 0]; // за день і в день о 9:00
+const eventStagesTimed = [60, 15]; // за 1 год і за 15 хв
+
+/// Минула подія з часом вважається завершеною через стільки після початку.
+const eventGrace = Duration(hours: 1);
+
 enum Priority { wish, important, critical, blocking }
 
 const priorityLabels = {
@@ -66,12 +78,17 @@ const timedReminderOptions = <String, String>{
 List<int> stagesForKey(String key) => switch (key) {
       'none' => <int>[],
       'stages' => List.of(defaultStages),
+      'ev_day' => List.of(eventStagesAllDay),
+      'ev_time' => List.of(eventStagesTimed),
       _ => [int.parse(key)],
     };
 
 String keyForStages(List<int> s) {
   if (s.isEmpty) return 'none';
   if (s.length == 1) return '${s.first}';
+  final sorted = (List.of(s)..sort()).join(',');
+  if (sorted == (List.of(eventStagesAllDay)..sort()).join(',')) return 'ev_day';
+  if (sorted == (List.of(eventStagesTimed)..sort()).join(',')) return 'ev_time';
   return 'stages';
 }
 
@@ -90,6 +107,7 @@ class Task {
   DateTime? notifiedAt;
   DateTime? snoozeUntil; // «відкласти»: до цього моменту не нагадувати
   Priority priority;
+  Kind kind;
   Repeat repeat;
   bool done;
   DateTime? doneAt;
@@ -109,6 +127,7 @@ class Task {
     this.notifiedAt,
     this.snoozeUntil,
     this.priority = Priority.wish,
+    this.kind = Kind.todo,
     this.repeat = Repeat.none,
     this.done = false,
     this.doneAt,
@@ -140,7 +159,10 @@ class Task {
         : due;
   }
 
+  bool get isEvent => kind == Kind.event;
+
   bool isOverdue(DateTime now) {
+    if (isEvent) return false; // подія не прострочується
     final o = overdueFrom();
     return !done && o != null && !now.isBefore(o);
   }
@@ -154,7 +176,7 @@ class Task {
     for (final f in fireTimes()) {
       if (!f.isAfter(now)) last = f;
     }
-    final o = overdueFrom();
+    final o = isEvent ? null : overdueFrom(); // подія не повторює нагадування після початку
     if (o != null && !now.isBefore(o)) {
       final n = now.difference(o).inSeconds ~/ overdueRepeat.inSeconds;
       final rep = o.add(overdueRepeat * n);
@@ -180,6 +202,13 @@ class Task {
     notifiedAt = null;
     snoozeUntil = null;
     remindAt = nextFire(DateTime.now());
+  }
+
+  /// Подія вже минула (на весь день — наступного дня; з часом — через годину після початку).
+  bool eventPassed(DateTime now) {
+    if (!isEvent || due == null || done) return false;
+    if (allDay) return !now.isBefore(DateTime(due!.year, due!.month, due!.day + 1));
+    return now.isAfter(due!.add(eventGrace));
   }
 
   /// Наступна дата для повторюваної задачі.
@@ -244,6 +273,7 @@ class Task {
         'updated_at': updatedAt.millisecondsSinceEpoch,
         'deleted': deleted ? 1 : 0,
         'priority': priority.index,
+        'kind': kind.name,
         'snooze_until': snoozeUntil?.millisecondsSinceEpoch,
       };
 
@@ -269,6 +299,7 @@ class Task {
       createdAt: t('created_at')!,
       updatedAt: t('updated_at')!,
       deleted: (r['deleted'] as int? ?? 0) == 1,
+      kind: Kind.values.firstWhere((e) => e.name == r['kind'], orElse: () => Kind.todo),
       priority: Priority.values[((r['priority'] as int?) ?? 0).clamp(0, Priority.values.length - 1)],
       snoozeUntil: t('snooze_until'),
     );

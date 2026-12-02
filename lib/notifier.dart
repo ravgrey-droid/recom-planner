@@ -28,6 +28,7 @@ class Notifier {
 
   Future<void> _check() async {
     final now = DateTime.now();
+    await store.rollEvents(now);
     final due = store.dueReminders(now);
     if (due.isNotEmpty) Log.d('нагадування: ${due.map((t) => t.title).join(' | ')}');
     for (final t in due) {

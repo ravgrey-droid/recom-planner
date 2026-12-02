@@ -24,7 +24,7 @@ class Store extends ChangeNotifier {
     _db = await databaseFactoryFfi.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
-        version: 3,
+        version: 4,
         onUpgrade: (db, oldV, newV) async {
           if (oldV < 2) {
             await db.execute('ALTER TABLE tasks ADD COLUMN remind_stages TEXT');
@@ -34,6 +34,9 @@ class Store extends ChangeNotifier {
           if (oldV < 3) {
             await db.execute('ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 0');
             await db.execute('ALTER TABLE tasks ADD COLUMN snooze_until INTEGER');
+          }
+          if (oldV < 4) {
+            await db.execute("ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'todo'");
           }
         },
         onCreate: (db, v) async {
@@ -58,6 +61,7 @@ class Store extends ChangeNotifier {
               remind_stages TEXT,
               priority INTEGER NOT NULL DEFAULT 0,
               snooze_until INTEGER,
+              kind TEXT NOT NULL DEFAULT 'todo',
               remind_at INTEGER,
               notified_at INTEGER,
               repeat TEXT NOT NULL DEFAULT 'none',
@@ -183,6 +187,23 @@ class Store extends ChangeNotifier {
   Future<void> snooze(Task t, Duration d) async {
     t.snoozeUntil = DateTime.now().add(d);
     await save(t);
+  }
+
+  /// Минулі події: повторювані переходять на наступну дату, разові — в «Минулі».
+  Future<void> rollEvents(DateTime now) async {
+    for (final t in tasks.where((t) => t.eventPassed(now)).toList()) {
+      final next = t.nextOccurrence();
+      if (next != null) {
+        Log.d('подія "${t.title}" → наступна $next');
+        t.due = next;
+        t.recomputeReminder();
+      } else {
+        Log.d('подія "${t.title}" минула');
+        t.done = true;
+        t.doneAt = t.due;
+      }
+      await save(t);
+    }
   }
 
   Future<void> markNotified(Task t) async {

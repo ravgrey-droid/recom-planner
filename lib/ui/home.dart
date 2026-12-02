@@ -177,7 +177,9 @@ class _HomePageState extends State<HomePage> {
         return d != 0 ? d : b.priority.index - a.priority.index;
       });
     bool overdue(Task t) =>
-        t.due != null && (t.allDay ? t.due!.isBefore(today) : t.due!.isBefore(now));
+        !t.isEvent &&
+        t.due != null &&
+        (t.allDay ? t.due!.isBefore(today) : t.due!.isBefore(now));
 
     final groups = <String, List<Task>>{
       'Прострочені': open.where(overdue).toList(),
@@ -241,7 +243,7 @@ class _HomePageState extends State<HomePage> {
               const SizedBox(height: 8),
               TextButton.icon(
                 icon: Icon(_showDone ? Icons.expand_less : Icons.expand_more),
-                label: Text('Виконані (${done.length})'),
+                label: Text('Виконані та минулі (${done.length})'),
                 onPressed: () => setState(() => _showDone = !_showDone),
               ),
               if (_showDone) for (final t in done.take(50)) _tile(context, t),
@@ -265,7 +267,9 @@ class _HomePageState extends State<HomePage> {
     final space = store.spaceById(t.spaceId);
     final sub = <Widget>[];
     final pColor = Color(priorityColors[t.priority]!);
-    if (!t.done) {
+    if (t.isEvent) {
+      sub.add(Text('Подія', style: TextStyle(color: Colors.blue.shade800, fontWeight: FontWeight.w600)));
+    } else if (!t.done) {
       sub.add(Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
         decoration: BoxDecoration(
@@ -320,7 +324,9 @@ class _HomePageState extends State<HomePage> {
       clipBehavior: Clip.antiAlias,
       color: overdue
           ? (dark ? const Color(0xFF4A1F1F) : const Color(0xFFFFE3E3))
-          : Theme.of(context).colorScheme.surfaceContainerLow,
+          : t.isEvent && !t.done
+              ? (dark ? const Color(0xFF1E2A44) : const Color(0xFFE8F0FE))
+              : Theme.of(context).colorScheme.surfaceContainerLow,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: overdue ? BorderSide(color: Colors.red.shade300) : BorderSide.none,
@@ -328,10 +334,19 @@ class _HomePageState extends State<HomePage> {
       margin: const EdgeInsets.symmetric(vertical: 3),
       child: Container(
         decoration: BoxDecoration(
-          border: Border(left: BorderSide(color: t.done ? Colors.transparent : pColor, width: 5)),
+          border: Border(
+              left: BorderSide(
+                  color: t.done ? Colors.transparent : (t.isEvent ? Colors.blue.shade600 : pColor),
+                  width: 5)),
         ),
         child: ListTile(
-        leading: Checkbox(
+        leading: t.isEvent
+            ? Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Icon(t.allDay ? Icons.event : Icons.schedule,
+                    color: t.done ? Colors.grey : Colors.blue.shade700),
+              )
+            : Checkbox(
           value: t.done,
           shape: const CircleBorder(),
           onChanged: (v) async {

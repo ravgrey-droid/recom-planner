@@ -89,12 +89,13 @@ class _ReminderRow extends StatelessWidget {
     if (due == null) return '';
     if (task.allDay) return task.isOverdue(now) ? 'Прострочено' : formatDue(due, true);
     final left = due.difference(now);
-    if (left.inSeconds.abs() < 60) return 'Час настав';
+    if (left.inSeconds.abs() < 60) return task.isEvent ? 'Починається зараз' : 'Час настав';
     // до задачі — округлюємо вгору (59:45 → 1 год), прострочення — вниз
     final total = left.isNegative ? left.abs().inMinutes : (left.inSeconds + 59) ~/ 60;
     final h = total ~/ 60;
     final m = total % 60;
     final text = [if (h > 0) '$h год', if (m > 0) '$m хв'].join(' ');
+    if (task.isEvent) return left.isNegative ? 'Почалась $text тому' : 'Через $text';
     return left.isNegative ? 'Прострочено на $text' : 'Залишилось $text';
   }
 
@@ -130,7 +131,9 @@ class _ReminderRow extends StatelessWidget {
               if (status.isNotEmpty)
                 Text(status, style: TextStyle(color: statusColor, fontWeight: FontWeight.w600)),
               if (task.due != null) Text(formatDue(task.due!, task.allDay)),
-              Container(
+              if (task.isEvent)
+                Text('Подія', style: TextStyle(color: Colors.blue.shade800, fontWeight: FontWeight.w600))
+              else Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                 decoration: BoxDecoration(
                     color: pColor.withAlpha(40), borderRadius: BorderRadius.circular(4)),
@@ -153,8 +156,8 @@ class _ReminderRow extends StatelessWidget {
         ),
         const SizedBox(width: 8),
         PostponeButton(store: store, task: task, onDone: onHandled),
-        const SizedBox(width: 6),
-        OutlinedButton.icon(
+        if (!task.isEvent) const SizedBox(width: 6),
+        if (!task.isEvent) OutlinedButton.icon(
           icon: const Icon(Icons.check),
           label: const Text('Виконати'),
           onPressed: () async {

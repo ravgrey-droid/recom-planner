@@ -436,6 +436,7 @@ class Tray with TrayListener {
     String label(Task t) {
       final when = t.allDay ? 'день' : formatTime(t.due!);
       final title = t.title.length > 45 ? '${t.title.substring(0, 45)}…' : t.title;
+      if (t.isEvent) return '◇ $when  $title';
       return '${t.isOverdue(now) ? '⚠ ' : ''}${_priorityMark[t.priority]}$when  $title';
     }
 

@@ -54,4 +54,25 @@ void main() {
     expect(t.pendingFire(DateTime(2026, 12, 1, 18, 20)), null);
     expect(t.pendingFire(DateTime(2026, 12, 1, 18, 31)), DateTime(2026, 12, 1, 18, 30));
   });
+
+  test('подія не прострочується і минає', () {
+    final due = DateTime(2026, 12, 2, 12, 30);
+    final t = Task(
+      id: '4',
+      spaceId: 'personal',
+      title: 'Зустріч з БТІ',
+      due: due,
+      kind: Kind.event,
+      stages: [60, 15],
+      createdAt: due,
+      updatedAt: due,
+    );
+    expect(t.isOverdue(DateTime(2026, 12, 2, 13)), false);
+    expect(t.pendingFire(DateTime(2026, 12, 2, 11, 31)), DateTime(2026, 12, 2, 11, 30));
+    t.notifiedAt = DateTime(2026, 12, 2, 12, 16);
+    expect(t.pendingFire(DateTime(2026, 12, 2, 12, 40)), null); // без повторів після початку
+    expect(t.eventPassed(DateTime(2026, 12, 2, 13, 0)), false);
+    expect(t.eventPassed(DateTime(2026, 12, 2, 13, 31)), true);
+    expect(keyForStages([1440, 0]), 'ev_day');
+  });
 }

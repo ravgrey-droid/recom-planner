@@ -38,6 +38,11 @@ class _TaskDialogState extends State<_TaskDialog> {
       : keyForStages(widget.task.stages);
   late Repeat _repeat = widget.task.repeat;
   late Priority _priority = widget.task.priority;
+  late Kind _kind = widget.task.kind;
+  bool get _isEvent => _kind == Kind.event;
+
+  /// Типове нагадування для виду і наявності часу.
+  String _defaultRemind() => _isEvent ? (_time == null ? 'ev_day' : 'ev_time') : (_time == null ? '0' : 'stages');
 
   @override
   void dispose() {
@@ -64,27 +69,58 @@ class _TaskDialogState extends State<_TaskDialog> {
     );
     if (t != null) {
       setState(() {
-        if (_time == null && _remind != 'none') _remind = 'stages';
+        final hadTime = _time != null;
         _time = t;
+        if (!hadTime && _remind != 'none') _remind = _defaultRemind();
         _date ??= dayOf(DateTime.now());
       });
     }
   }
 
-  /// Для задачі без часу — лише «о 9:00 цього дня» або «за день».
-  Map<String, String> _remindOptions() => _time != null
-      ? timedReminderOptions
-      : const {
-          'none': 'Без нагадування',
-          '0': 'О $allDayReminderHour:00 цього дня',
-          '1440': 'За день, о $allDayReminderHour:00',
-        };
+  /// Варіанти нагадувань залежно від виду і наявності часу.
+  Map<String, String> _remindOptions() {
+    if (_isEvent) {
+      return _time == null
+          ? const {
+              'none': 'Без нагадування',
+              'ev_day': 'За день і в день, о $allDayReminderHour:00',
+              '0': 'У день події, о $allDayReminderHour:00',
+              '1440': 'За день, о $allDayReminderHour:00',
+            }
+          : const {
+              'none': 'Без нагадування',
+              'ev_time': 'За 1 год і за 15 хв',
+              '0': 'У час події',
+              '15': 'За 15 хв',
+              '30': 'За 30 хв',
+              '60': 'За 1 год',
+              '180': 'За 3 год',
+              '1440': 'За 1 день',
+            };
+    }
+    return _time != null
+        ? timedReminderOptions
+        : const {
+            'none': 'Без нагадування',
+            '0': 'О $allDayReminderHour:00 цього дня',
+            '1440': 'За день, о $allDayReminderHour:00',
+          };
+  }
 
   String _remindValue() {
     final o = _remindOptions();
     if (o.containsKey(_remind)) return _remind;
-    return _time == null ? '0' : 'stages';
+    return _defaultRemind();
   }
+
+  void _setKind(Kind k) => setState(() {
+        if (k == _kind) return;
+        _kind = k;
+        if (_remind != 'none') _remind = _defaultRemind();
+        if (k == Kind.event) {
+          _date ??= dayOf(DateTime.now());
+        }
+      });
 
   void _save() {
     _remind = _remindValue();
@@ -94,7 +130,9 @@ class _TaskDialogState extends State<_TaskDialog> {
     t.title = title;
     t.note = _note.text.trim();
     t.spaceId = _spaceId;
-    t.priority = _priority;
+    t.kind = _kind;
+    t.priority = _isEvent ? Priority.wish : _priority;
+    if (_isEvent) _date ??= dayOf(DateTime.now()); // подія завжди має дату
     if (_date == null) {
       t.due = null;
       t.allDay = false;
@@ -116,7 +154,7 @@ class _TaskDialogState extends State<_TaskDialog> {
   Widget build(BuildContext context) {
     final store = widget.store;
     return AlertDialog(
-      title: Text(widget.isNew ? 'Нова задача' : 'Задача'),
+      title: Text(widget.isNew ? (_isEvent ? 'Нова подія' : 'Нова справа') : kindLabels[_kind]!),
       content: SizedBox(
         width: 560,
         child: SingleChildScrollView(
@@ -124,6 +162,24 @@ class _TaskDialogState extends State<_TaskDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              SegmentedButton<Kind>(
+                segments: const [
+                  ButtonSegment(
+                      value: Kind.todo,
+                      label: Text('Справа'),
+                      icon: Icon(Icons.check_circle_outline),
+                      tooltip: 'Одна дія з відміткою «виконано»'),
+                  ButtonSegment(
+                      value: Kind.event,
+                      label: Text('Подія'),
+                      icon: Icon(Icons.event),
+                      tooltip: 'День народження, свято, зустріч — лише нагадує'),
+                ],
+                selected: {_kind},
+                showSelectedIcon: false,
+                onSelectionChanged: (v) => _setKind(v.first),
+              ),
+              const SizedBox(height: 8),
               TextField(
                 controller: _title,
                 autofocus: true,
@@ -169,7 +225,7 @@ class _TaskDialogState extends State<_TaskDialog> {
                 onChanged: (v) => setState(() => _spaceId = v ?? _spaceId),
               ),
               const SizedBox(height: 12),
-              SegmentedButton<Priority>(
+              if (!_isEvent) SegmentedButton<Priority>(
                 segments: [
                   for (final p in Priority.values)
                     ButtonSegment(
@@ -224,9 +280,10 @@ class _TaskDialogState extends State<_TaskDialog> {
                   label: const Text('Через годину'),
                   onPressed: () => setState(() {
                     final d = DateTime.now().add(const Duration(hours: 1));
-                    if (_time == null && _remind != 'none') _remind = 'stages';
+                    final hadTime = _time != null;
                     _date = dayOf(d);
                     _time = TimeOfDay(hour: d.hour, minute: d.minute);
+                    if (!hadTime && _remind != 'none') _remind = _defaultRemind();
                   }),
                 ),
               ]),
