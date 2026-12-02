@@ -18,9 +18,9 @@ class Space {
 
 /// Важливість задачі.
 /// Вид запису: справа (з відміткою «виконано») або подія (лише нагадує).
-enum Kind { todo, event }
+enum Kind { todo, event, project }
 
-const kindLabels = {Kind.todo: 'Справа', Kind.event: 'Подія'};
+const kindLabels = {Kind.todo: 'Справа', Kind.event: 'Подія', Kind.project: 'Завдання'};
 
 /// Нагадування для нової події за замовчуванням.
 const eventStagesAllDay = [1440, 0]; // за день і в день о 9:00
@@ -108,6 +108,8 @@ class Task {
   DateTime? snoozeUntil; // «відкласти»: до цього моменту не нагадувати
   Priority priority;
   Kind kind;
+  String? parentId; // підзадача → id завдання
+  DateTime? start; // початок періоду завдання
   Repeat repeat;
   bool done;
   DateTime? doneAt;
@@ -128,6 +130,8 @@ class Task {
     this.snoozeUntil,
     this.priority = Priority.wish,
     this.kind = Kind.todo,
+    this.parentId,
+    this.start,
     this.repeat = Repeat.none,
     this.done = false,
     this.doneAt,
@@ -160,6 +164,8 @@ class Task {
   }
 
   bool get isEvent => kind == Kind.event;
+  bool get isProject => kind == Kind.project;
+  bool get isSubtask => parentId != null;
 
   bool isOverdue(DateTime now) {
     if (isEvent) return false; // подія не прострочується
@@ -274,6 +280,8 @@ class Task {
         'deleted': deleted ? 1 : 0,
         'priority': priority.index,
         'kind': kind.name,
+        'parent_id': parentId,
+        'start': start?.millisecondsSinceEpoch,
         'snooze_until': snoozeUntil?.millisecondsSinceEpoch,
       };
 
@@ -300,6 +308,8 @@ class Task {
       updatedAt: t('updated_at')!,
       deleted: (r['deleted'] as int? ?? 0) == 1,
       kind: Kind.values.firstWhere((e) => e.name == r['kind'], orElse: () => Kind.todo),
+      parentId: r['parent_id'] as String?,
+      start: t('start'),
       priority: Priority.values[((r['priority'] as int?) ?? 0).clamp(0, Priority.values.length - 1)],
       snoozeUntil: t('snooze_until'),
     );
@@ -308,5 +318,61 @@ class Task {
   static List<int> _parseStages(String? s, int? legacy) {
     if (s == null) return legacy == null ? [] : [legacy];
     return s.split(',').map((e) => int.tryParse(e.trim())).whereType<int>().toList();
+  }
+}
+
+/// Пункт чекліста в завданні чи підзадачі.
+class ChecklistItem {
+  final String id;
+  final String taskId;
+  String text;
+  bool done;
+  DateTime? doneAt;
+  int sort;
+  DateTime updatedAt;
+  bool deleted;
+
+  ChecklistItem({
+    required this.id,
+    required this.taskId,
+    required this.text,
+    this.done = false,
+    this.doneAt,
+    this.sort = 0,
+    required this.updatedAt,
+    this.deleted = false,
+  });
+
+  Map<String, Object?> toRow() => {
+        'id': id,
+        'task_id': taskId,
+        'text': text,
+        'done': done ? 1 : 0,
+        'done_at': doneAt?.millisecondsSinceEpoch,
+        'sort': sort,
+        'updated_at': updatedAt.millisecondsSinceEpoch,
+        'deleted': deleted ? 1 : 0,
+      };
+
+  factory ChecklistItem.fromRow(Map<String, Object?> r) => ChecklistItem(
+        id: r['id'] as String,
+        taskId: r['task_id'] as String,
+        text: r['text'] as String,
+        done: (r['done'] as int? ?? 0) == 1,
+        doneAt: r['done_at'] == null ? null : DateTime.fromMillisecondsSinceEpoch(r['done_at'] as int),
+        sort: (r['sort'] as int?) ?? 0,
+        updatedAt: DateTime.fromMillisecondsSinceEpoch((r['updated_at'] as int?) ?? 0),
+        deleted: (r['deleted'] as int? ?? 0) == 1,
+      );
+}
+
+/// Прогрес завдання: підзадачі й пункти (свої + підзадач).
+class Progress {
+  final int subDone, subTotal, itemDone, itemTotal;
+  const Progress(this.subDone, this.subTotal, this.itemDone, this.itemTotal);
+  bool get isEmpty => subTotal == 0 && itemTotal == 0;
+  double get ratio {
+    final total = subTotal + itemTotal;
+    return total == 0 ? 0 : (subDone + itemDone) / total;
   }
 }

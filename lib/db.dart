@@ -16,6 +16,7 @@ class Store extends ChangeNotifier {
   late String dbPath;
   List<Space> spaces = [];
   List<Task> tasks = [];
+  Map<String, List<ChecklistItem>> items = {};
 
   Future<void> open(String path) async {
     sqfliteFfiInit();
@@ -24,7 +25,7 @@ class Store extends ChangeNotifier {
     _db = await databaseFactoryFfi.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
-        version: 4,
+        version: 5,
         onUpgrade: (db, oldV, newV) async {
           if (oldV < 2) {
             await db.execute('ALTER TABLE tasks ADD COLUMN remind_stages TEXT');
@@ -37,6 +38,22 @@ class Store extends ChangeNotifier {
           }
           if (oldV < 4) {
             await db.execute("ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'todo'");
+          }
+          if (oldV < 5) {
+            await db.execute('ALTER TABLE tasks ADD COLUMN parent_id TEXT');
+            await db.execute('ALTER TABLE tasks ADD COLUMN start INTEGER');
+            await db.execute('''
+              CREATE TABLE checklist_items(
+                id TEXT PRIMARY KEY,
+                task_id TEXT NOT NULL,
+                text TEXT NOT NULL,
+                done INTEGER NOT NULL DEFAULT 0,
+                done_at INTEGER,
+                sort INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL,
+                deleted INTEGER NOT NULL DEFAULT 0
+              )''');
+            await db.execute('CREATE INDEX items_task ON checklist_items(task_id)');
           }
         },
         onCreate: (db, v) async {
@@ -62,6 +79,8 @@ class Store extends ChangeNotifier {
               priority INTEGER NOT NULL DEFAULT 0,
               snooze_until INTEGER,
               kind TEXT NOT NULL DEFAULT 'todo',
+              parent_id TEXT,
+              start INTEGER,
               remind_at INTEGER,
               notified_at INTEGER,
               repeat TEXT NOT NULL DEFAULT 'none',
@@ -73,6 +92,18 @@ class Store extends ChangeNotifier {
             )''');
           await db.execute('CREATE INDEX tasks_remind ON tasks(remind_at)');
           await db.execute('CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)');
+          await db.execute('''
+              CREATE TABLE checklist_items(
+                id TEXT PRIMARY KEY,
+                task_id TEXT NOT NULL,
+                text TEXT NOT NULL,
+                done INTEGER NOT NULL DEFAULT 0,
+                done_at INTEGER,
+                sort INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL,
+                deleted INTEGER NOT NULL DEFAULT 0
+              )''');
+            await db.execute('CREATE INDEX items_task ON checklist_items(task_id)');
           final now = DateTime.now().millisecondsSinceEpoch;
           final seed = [
             ['personal', 'Особисте', 0xFF1976D2, 0],
@@ -120,6 +151,12 @@ class Store extends ChangeNotifier {
     spaces = sRows.map(Space.fromRow).toList();
     final tRows = await _db.query('tasks', where: 'deleted = 0');
     tasks = tRows.map(Task.fromRow).toList();
+    final iRows = await _db.query('checklist_items', where: 'deleted = 0', orderBy: 'sort, rowid');
+    items = {};
+    for (final r in iRows) {
+      final it = ChecklistItem.fromRow(r);
+      (items[it.taskId] ??= []).add(it);
+    }
     notifyListeners();
   }
 
@@ -161,7 +198,16 @@ class Store extends ChangeNotifier {
       t.done = true;
       t.doneAt = DateTime.now();
     }
+    if (next != null) {
+      // повторювана задача: пункти знову невідмічені на наступний раз
+      for (final it in itemsOf(t.id)) {
+        it.done = false;
+        it.doneAt = null;
+        await _saveItem(it);
+      }
+    }
     await save(t);
+    await _checkParent(t);
     return next;
   }
 
@@ -170,6 +216,117 @@ class Store extends ChangeNotifier {
     t.doneAt = null;
     t.recomputeReminder();
     await save(t);
+    await _checkParent(t);
+  }
+
+  // ---------- завдання, підзадачі, пункти ----------
+
+  List<ChecklistItem> itemsOf(String taskId) => items[taskId] ?? const [];
+
+  List<Task> subtasksOf(String projectId) => tasks
+      .where((t) => t.parentId == projectId && !t.deleted)
+      .toList()
+    ..sort((a, b) {
+      if (a.due == null && b.due == null) return a.createdAt.compareTo(b.createdAt);
+      if (a.due == null) return 1;
+      if (b.due == null) return -1;
+      return a.due!.compareTo(b.due!);
+    });
+
+  Task? parentOf(Task t) => t.parentId == null ? null : taskById(t.parentId!);
+
+  Progress progressOf(Task t) {
+    var itemDone = 0, itemTotal = 0, subDone = 0, subTotal = 0;
+    void addItems(String id) {
+      for (final it in itemsOf(id)) {
+        itemTotal++;
+        if (it.done) itemDone++;
+      }
+    }
+
+    addItems(t.id);
+    if (t.isProject) {
+      for (final s in subtasksOf(t.id)) {
+        subTotal++;
+        if (s.done) subDone++;
+        addItems(s.id);
+      }
+    }
+    return Progress(subDone, subTotal, itemDone, itemTotal);
+  }
+
+  Future<void> _saveItem(ChecklistItem it) async {
+    it.updatedAt = DateTime.now();
+    await _db.insert('checklist_items', it.toRow(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> addItem(String taskId, String text) async {
+    final list = itemsOf(taskId);
+    final sort = list.isEmpty ? 0 : list.map((e) => e.sort).reduce((a, b) => a > b ? a : b) + 1;
+    await _saveItem(ChecklistItem(
+        id: _uuid.v4(), taskId: taskId, text: text, sort: sort, updatedAt: DateTime.now()));
+    Log.d('пункт +: "$text"');
+    await reload();
+    final t = taskById(taskId);
+    if (t != null && t.done) await reopen(t); // новий пункт — задача знову не виконана
+  }
+
+  Future<void> toggleItem(ChecklistItem it) async {
+    it.done = !it.done;
+    it.doneAt = it.done ? DateTime.now() : null;
+    Log.d('пункт ${it.done ? '✓' : '○'}: "${it.text}"');
+    await _saveItem(it);
+    await reload();
+    final t = taskById(it.taskId);
+    if (t != null) await _autoState(t);
+  }
+
+  Future<void> renameItem(ChecklistItem it, String text) async {
+    it.text = text;
+    await _saveItem(it);
+    await reload();
+  }
+
+  Future<void> deleteItem(ChecklistItem it) async {
+    it.deleted = true;
+    await _saveItem(it);
+    await reload();
+    final t = taskById(it.taskId);
+    if (t != null) await _autoState(t);
+  }
+
+  Future<void> moveItem(String taskId, int oldIndex, int newIndex) async {
+    final list = List.of(itemsOf(taskId));
+    if (newIndex > oldIndex) newIndex--;
+    final it = list.removeAt(oldIndex);
+    list.insert(newIndex, it);
+    for (var i = 0; i < list.length; i++) {
+      list[i].sort = i;
+      await _saveItem(list[i]);
+    }
+    await reload();
+  }
+
+  /// Підзадача/завдання стає виконаним, коли все в ньому виконано, і навпаки.
+  Future<void> _autoState(Task t) async {
+    if (!(t.isProject || t.isSubtask)) return;
+    final p = progressOf(t);
+    if (p.isEmpty) return;
+    final allDone = p.itemDone == p.itemTotal && p.subDone == p.subTotal;
+    if (allDone && !t.done) {
+      Log.d('усе виконано → "${t.title}" виконано');
+      await complete(t);
+    } else if (!allDone && t.done) {
+      await reopen(t);
+    } else {
+      await _checkParent(t);
+    }
+  }
+
+  Future<void> _checkParent(Task t) async {
+    final fresh = taskById(t.id) ?? t;
+    final parent = parentOf(fresh);
+    if (parent != null) await _autoState(parent);
   }
 
   /// Перенести задачу на нову дату/час.
@@ -215,6 +372,21 @@ class Store extends ChangeNotifier {
 
   Future<void> delete(Task t) async {
     t.deleted = true;
+    if (t.isProject) {
+      for (final s in subtasksOf(t.id)) {
+        s.deleted = true;
+        await _db.insert('tasks', s.toRow(), conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    }
+    await save(t);
+    await _checkParent(t);
+  }
+
+  Future<void> undelete(Task t) async {
+    t.deleted = false;
+    if (t.isProject) {
+      await _db.update('tasks', {'deleted': 0}, where: 'parent_id = ?', whereArgs: [t.id]);
+    }
     await save(t);
   }
 

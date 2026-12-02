@@ -7,6 +7,7 @@ import 'confirm.dart';
 import 'settings.dart';
 import 'format.dart';
 import 'postpone.dart';
+import 'project_page.dart';
 import 'task_dialog.dart';
 
 class HomePage extends StatefulWidget {
@@ -65,7 +66,24 @@ class _HomePageState extends State<HomePage> {
     final t = store.newTask(spaceId: _space ?? 'personal', title: _quick.text.trim());
     t.due = dayOf(DateTime.now());
     t.allDay = true;
-    if (await showTaskDialog(context, store, t, isNew: true)) _quick.clear();
+    if (await showTaskDialog(context, store, t, isNew: true)) {
+      _quick.clear();
+      final saved = store.taskById(t.id);
+      if (saved != null && saved.isProject && mounted) {
+        await ProjectPage.open(context, store, saved.id);
+      }
+    }
+  }
+
+  /// Відкрити запис: завдання і підзадачі — сторінкою завдання, решту — діалогом.
+  void _open(Task t) {
+    if (t.isProject) {
+      ProjectPage.open(context, store, t.id);
+    } else if (t.isSubtask) {
+      ProjectPage.open(context, store, t.parentId!, focus: t.id);
+    } else {
+      showTaskDialog(context, store, t);
+    }
   }
 
   @override
@@ -150,6 +168,7 @@ class _HomePageState extends State<HomePage> {
     return store.tasks
         .where((t) =>
             !t.done &&
+            !t.isProject &&
             (spaceId == null || t.spaceId == spaceId) &&
             t.due != null &&
             t.due!.isBefore(end))
@@ -161,7 +180,16 @@ class _HomePageState extends State<HomePage> {
     final today = dayOf(now);
     final tomorrow = today.add(const Duration(days: 1));
     final after = today.add(const Duration(days: 2));
-    final visible = store.tasks.where((t) => _space == null || t.spaceId == _space).toList();
+    final inSpace = store.tasks.where((t) => _space == null || t.spaceId == _space).toList();
+    // у загальному списку: справи, події та підзадачі з датою; завдання — окремою групою
+    final visible = inSpace.where((t) => !t.isProject && (!t.isSubtask || t.due != null)).toList();
+    final projects = inSpace.where((t) => t.isProject && !t.done).toList()
+      ..sort((a, b) {
+        if (a.due == null && b.due == null) return a.createdAt.compareTo(b.createdAt);
+        if (a.due == null) return 1;
+        if (b.due == null) return -1;
+        return a.due!.compareTo(b.due!);
+      });
     final open = visible.where((t) => !t.done).toList()
       ..sort((a, b) {
         if (a.due == null && b.due == null) {
@@ -192,7 +220,7 @@ class _HomePageState extends State<HomePage> {
       'Пізніше': open.where((t) => t.due != null && !t.due!.isBefore(after)).toList(),
       'Без дати': open.where((t) => t.due == null).toList(),
     };
-    final done = visible.where((t) => t.done).toList()
+    final done = [...visible, ...inSpace.where((t) => t.isProject)].where((t) => t.done).toList()
       ..sort((a, b) => (b.doneAt ?? b.updatedAt).compareTo(a.doneAt ?? a.updatedAt));
 
     final title = _space == null ? 'Усі задачі' : store.spaceById(_space!)?.name ?? '';
@@ -228,13 +256,17 @@ class _HomePageState extends State<HomePage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
+            if (projects.isNotEmpty) ...[
+              _header(context, 'Завдання', projects.length),
+              for (final p in projects) _projectTile(context, p),
+            ],
             for (final g in groups.entries)
               if (g.value.isNotEmpty) ...[
                 _header(context, g.key, g.value.length,
                     color: g.key == 'Прострочені' ? Colors.red.shade700 : null),
                 for (final t in g.value) _tile(context, t, overdue: overdue(t)),
               ],
-            if (groups.values.every((l) => l.isEmpty))
+            if (groups.values.every((l) => l.isEmpty) && projects.isEmpty)
               const Padding(
                 padding: EdgeInsets.all(48),
                 child: Center(child: Text('Задач немає 🎉')),
@@ -298,6 +330,14 @@ class _HomePageState extends State<HomePage> {
         message: 'Наступне нагадування: ${formatDue(nextFire, false)}',
         child: const Icon(Icons.notifications_none, size: 16),
       ));
+    }
+    final prog = store.progressOf(t);
+    if (prog.itemTotal > 0) {
+      sub.add(Row(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.checklist, size: 16),
+        const SizedBox(width: 2),
+        Text('${prog.itemDone}/${prog.itemTotal}'),
+      ]));
     }
     if (t.repeat != Repeat.none) {
       sub.add(Tooltip(
@@ -363,12 +403,12 @@ class _HomePageState extends State<HomePage> {
             }
           },
         ),
-        title: Text(
+        title: _titleWithParent(t, Text(
           t.title,
           style: t.done
               ? const TextStyle(decoration: TextDecoration.lineThrough, color: Colors.grey)
               : null,
-        ),
+        )),
         subtitle: sub.isEmpty
             ? null
             : DefaultTextStyle.merge(
@@ -377,8 +417,83 @@ class _HomePageState extends State<HomePage> {
                   for (final w in sub) ...[w, const SizedBox(width: 12)],
                 ]),
               ),
-        onTap: () => showTaskDialog(context, store, t),
+        onTap: () => _open(t),
         trailing: t.done ? null : _postponeMenu(context, t),
+        ),
+      ),
+    );
+  }
+
+  /// Для підзадачі — назва завдання над заголовком.
+  Widget _titleWithParent(Task t, Widget title) {
+    final parent = store.parentOf(t);
+    if (parent == null) return title;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('${parent.title}  ›',
+          style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.primary)),
+      title,
+    ]);
+  }
+
+  /// Картка завдання: період, важливість, прогрес.
+  Widget _projectTile(BuildContext context, Task p) {
+    final now = DateTime.now();
+    final prog = store.progressOf(p);
+    final pColor = Color(priorityColors[p.priority]!);
+    final overdue = p.isOverdue(now);
+    final space = store.spaceById(p.spaceId);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final counts = [
+      if (prog.subTotal > 0) 'підзадачі ${prog.subDone}/${prog.subTotal}',
+      if (prog.itemTotal > 0) 'пункти ${prog.itemDone}/${prog.itemTotal}',
+    ].join(' · ');
+    return Card(
+      elevation: 0,
+      clipBehavior: Clip.antiAlias,
+      margin: const EdgeInsets.symmetric(vertical: 3),
+      color: overdue
+          ? (dark ? const Color(0xFF4A1F1F) : const Color(0xFFFFE3E3))
+          : Theme.of(context).colorScheme.surfaceContainerLow,
+      child: InkWell(
+        onTap: () => _open(p),
+        child: Container(
+          decoration: BoxDecoration(border: Border(left: BorderSide(color: pColor, width: 5))),
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+          child: Row(children: [
+            const Icon(Icons.folder_special_outlined),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(p.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 4),
+                DefaultTextStyle.merge(
+                  style: Theme.of(context).textTheme.bodySmall,
+                  child: Wrap(spacing: 12, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      decoration: BoxDecoration(color: pColor.withAlpha(40), borderRadius: BorderRadius.circular(4)),
+                      child: Text(priorityLabels[p.priority]!,
+                          style: TextStyle(color: pColor, fontWeight: FontWeight.w600)),
+                    ),
+                    Text(formatPeriod(p.start, p.due),
+                        style: TextStyle(color: overdue ? Colors.red.shade700 : null)),
+                    if (_space == null && space != null)
+                      Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.circle, size: 9, color: Color(space.color)),
+                        const SizedBox(width: 4),
+                        Text(space.name),
+                      ]),
+                    if (counts.isNotEmpty) Text(counts),
+                  ]),
+                ),
+                if (!prog.isEmpty) ...[
+                  const SizedBox(height: 8),
+                  LinearProgressIndicator(value: prog.ratio, minHeight: 6, borderRadius: BorderRadius.circular(3)),
+                ],
+              ]),
+            ),
+            const Icon(Icons.chevron_right),
+          ]),
         ),
       ),
     );
@@ -413,10 +528,7 @@ class _HomePageState extends State<HomePage> {
               content: Text('Видалено: ${t.title}'),
               action: SnackBarAction(
                 label: 'Повернути',
-                onPressed: () {
-                  t.deleted = false;
-                  store.save(t);
-                },
+                onPressed: () => store.undelete(t),
               ),
             ));
           }

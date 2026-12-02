@@ -75,4 +75,13 @@ void main() {
     expect(t.eventPassed(DateTime(2026, 12, 2, 13, 31)), true);
     expect(keyForStages([1440, 0]), 'ev_day');
   });
+
+  test('період завдання і прогрес', () {
+    expect(const Progress(1, 3, 2, 4).ratio, 3 / 7);
+    expect(const Progress(0, 0, 0, 0).isEmpty, true);
+    final t = Task(id: '5', spaceId: 'home', title: 'Генератор', kind: Kind.project, parentId: null,
+        createdAt: DateTime(2026), updatedAt: DateTime(2026));
+    expect(t.isProject, true);
+    expect(t.isSubtask, false);
+  });
 }

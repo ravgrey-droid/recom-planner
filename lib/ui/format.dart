@@ -26,3 +26,15 @@ String formatDue(DateTime d, bool allDay) {
 String formatTime(DateTime d) => DateFormat('HH:mm').format(d);
 
 String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
+/// Період завдання: «2 – 5 грудня», «30 листопада – 5 грудня», «до 5 грудня».
+String formatPeriod(DateTime? start, DateTime? end) {
+  if (end == null && start == null) return 'Без строку';
+  if (start == null) return 'до ${DateFormat('d MMMM', 'uk').format(end!)}';
+  if (end == null) return 'з ${DateFormat('d MMMM', 'uk').format(start)}';
+  if (start.year == end.year && start.month == end.month) {
+    if (start.day == end.day) return DateFormat('d MMMM', 'uk').format(end);
+    return '${start.day} – ${DateFormat('d MMMM', 'uk').format(end)}';
+  }
+  return '${DateFormat('d MMMM', 'uk').format(start)} – ${DateFormat('d MMMM', 'uk').format(end)}';
+}

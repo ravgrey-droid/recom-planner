@@ -124,6 +124,9 @@ class _ReminderRow extends StatelessWidget {
       child: Row(children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (store.parentOf(task) != null)
+              Text('${store.parentOf(task)!.title}  ›',
+                  style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.primary)),
             Text(task.title,
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
@@ -131,6 +134,8 @@ class _ReminderRow extends StatelessWidget {
               if (status.isNotEmpty)
                 Text(status, style: TextStyle(color: statusColor, fontWeight: FontWeight.w600)),
               if (task.due != null) Text(formatDue(task.due!, task.allDay)),
+              if (store.progressOf(task).itemTotal > 0)
+                Text('пункти ${store.progressOf(task).itemDone}/${store.progressOf(task).itemTotal}'),
               if (task.isEvent)
                 Text('Подія', style: TextStyle(color: Colors.blue.shade800, fontWeight: FontWeight.w600))
               else Container(

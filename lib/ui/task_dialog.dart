@@ -39,10 +39,18 @@ class _TaskDialogState extends State<_TaskDialog> {
   late Repeat _repeat = widget.task.repeat;
   late Priority _priority = widget.task.priority;
   late Kind _kind = widget.task.kind;
+  late DateTime? _start = widget.task.start;
   bool get _isEvent => _kind == Kind.event;
+  bool get _isProject => _kind == Kind.project;
+  bool get _isSub => widget.task.parentId != null;
+
+  /// Вид можна змінити лише для нової справи/події/завдання (не для підзадачі й не для наявного завдання).
+  bool get _canChangeKind => !_isSub && (widget.isNew || !widget.task.isProject);
 
   /// Типове нагадування для виду і наявності часу.
-  String _defaultRemind() => _isEvent ? (_time == null ? 'ev_day' : 'ev_time') : (_time == null ? '0' : 'stages');
+  String _defaultRemind() => _isProject
+      ? '0'
+      : _isEvent ? (_time == null ? 'ev_day' : 'ev_time') : (_time == null ? '0' : 'stages');
 
   @override
   void dispose() {
@@ -79,6 +87,13 @@ class _TaskDialogState extends State<_TaskDialog> {
 
   /// Варіанти нагадувань залежно від виду і наявності часу.
   Map<String, String> _remindOptions() {
+    if (_isProject) {
+      return const {
+        'none': 'Без нагадування',
+        '0': 'У день кінця, о $allDayReminderHour:00',
+        '1440': 'За день до кінця, о $allDayReminderHour:00',
+      };
+    }
     if (_isEvent) {
       return _time == null
           ? const {
@@ -120,9 +135,26 @@ class _TaskDialogState extends State<_TaskDialog> {
         if (k == Kind.event) {
           _date ??= dayOf(DateTime.now());
         }
+        if (k == Kind.project) {
+          _time = null; // завдання — по днях, без часу
+          _start ??= dayOf(DateTime.now());
+          if (_date != null && _date == _start) _date = null;
+        }
       });
 
-  void _save() {
+  Future<void> _pickStart() async {
+    final now = DateTime.now();
+    final d = await showDatePicker(
+      context: context,
+      initialDate: _start ?? _date ?? now,
+      firstDate: DateTime(now.year - 1),
+      lastDate: DateTime(now.year + 10),
+      helpText: 'Початок',
+    );
+    if (d != null) setState(() => _start = d);
+  }
+
+  Future<void> _save() async {
     _remind = _remindValue();
     final title = _title.text.trim();
     if (title.isEmpty) return;
@@ -133,6 +165,17 @@ class _TaskDialogState extends State<_TaskDialog> {
     t.kind = _kind;
     t.priority = _isEvent ? Priority.wish : _priority;
     if (_isEvent) _date ??= dayOf(DateTime.now()); // подія завжди має дату
+    if (_isProject) {
+      t.start = _start;
+      t.due = _date;
+      t.allDay = true;
+      t.stages = t.due == null ? [] : stagesForKey(_remind);
+      t.repeat = Repeat.none;
+      t.recomputeReminder();
+      await widget.store.save(t);
+      if (mounted) Navigator.pop(context, true);
+      return;
+    }
     if (_date == null) {
       t.due = null;
       t.allDay = false;
@@ -146,15 +189,19 @@ class _TaskDialogState extends State<_TaskDialog> {
     t.stages = t.due == null ? [] : stagesForKey(_remind);
     t.repeat = t.due == null ? Repeat.none : _repeat;
     t.recomputeReminder();
-    widget.store.save(t);
-    Navigator.pop(context, true);
+    await widget.store.save(t);
+    if (mounted) Navigator.pop(context, true);
   }
 
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
     return AlertDialog(
-      title: Text(widget.isNew ? (_isEvent ? 'Нова подія' : 'Нова справа') : kindLabels[_kind]!),
+      title: Text(_isSub
+          ? (widget.isNew ? 'Нова підзадача' : 'Підзадача')
+          : widget.isNew
+              ? (_isEvent ? 'Нова подія' : _isProject ? 'Нове завдання' : 'Нова справа')
+              : kindLabels[_kind]!),
       content: SizedBox(
         width: 560,
         child: SingleChildScrollView(
@@ -162,7 +209,13 @@ class _TaskDialogState extends State<_TaskDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SegmentedButton<Kind>(
+              if (_isSub)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text('Завдання: ${widget.store.parentOf(widget.task)?.title ?? ''}',
+                      style: TextStyle(color: Theme.of(context).colorScheme.primary)),
+                ),
+              if (_canChangeKind) SegmentedButton<Kind>(
                 segments: const [
                   ButtonSegment(
                       value: Kind.todo,
@@ -174,6 +227,11 @@ class _TaskDialogState extends State<_TaskDialog> {
                       label: Text('Подія'),
                       icon: Icon(Icons.event),
                       tooltip: 'День народження, свято, зустріч — лише нагадує'),
+                  ButtonSegment(
+                      value: Kind.project,
+                      label: Text('Завдання'),
+                      icon: Icon(Icons.folder_special_outlined),
+                      tooltip: 'Справа на кілька днів: пункти й підзадачі'),
                 ],
                 selected: {_kind},
                 showSelectedIcon: false,
@@ -185,6 +243,7 @@ class _TaskDialogState extends State<_TaskDialog> {
                 autofocus: true,
                 decoration: const InputDecoration(labelText: 'Що зробити'),
                 onSubmitted: (_) => _save(),
+                textInputAction: TextInputAction.done,
               ),
               const SizedBox(height: 12),
               TextField(
@@ -239,7 +298,33 @@ class _TaskDialogState extends State<_TaskDialog> {
                 onSelectionChanged: (v) => setState(() => _priority = v.first),
               ),
               const SizedBox(height: 16),
-              Row(children: [
+              if (_isProject) Row(children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.flag_outlined),
+                    label: Text(_start == null ? 'Початок: —' : 'Початок: ${formatDue(_start!, true)}'),
+                    onPressed: _pickStart,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.sports_score),
+                    label: Text(_date == null ? 'Кінець: —' : 'Кінець: ${formatDue(_date!, true)}'),
+                    onPressed: _pickDate,
+                  ),
+                ),
+                if (_date != null || _start != null)
+                  IconButton(
+                    tooltip: 'Прибрати дати',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => setState(() {
+                      _date = null;
+                      _start = null;
+                    }),
+                  ),
+              ]),
+              if (!_isProject) Row(children: [
                 Expanded(
                   child: OutlinedButton.icon(
                     icon: const Icon(Icons.event),
@@ -266,7 +351,7 @@ class _TaskDialogState extends State<_TaskDialog> {
                   ),
               ]),
               const SizedBox(height: 8),
-              Wrap(spacing: 6, children: [
+              if (!_isProject) Wrap(spacing: 6, children: [
                 ActionChip(
                   label: const Text('Сьогодні'),
                   onPressed: () => setState(() => _date = dayOf(DateTime.now())),
@@ -296,8 +381,8 @@ class _TaskDialogState extends State<_TaskDialog> {
                   options: _remindOptions(),
                   onChanged: (v) => setState(() => _remind = v),
                 ),
-                const SizedBox(height: 12),
-                MenuSelectField<Repeat>(
+                if (!_isProject) const SizedBox(height: 12),
+                if (!_isProject) MenuSelectField<Repeat>(
                   label: 'Повтор',
                   icon: Icons.repeat,
                   value: _repeat,
@@ -311,7 +396,7 @@ class _TaskDialogState extends State<_TaskDialog> {
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Скасувати')),
-        FilledButton(onPressed: _save, child: const Text('Зберегти')),
+        FilledButton(onPressed: _save, child: Text(widget.isNew && _isProject ? 'Створити' : 'Зберегти')),
       ],
     );
   }
