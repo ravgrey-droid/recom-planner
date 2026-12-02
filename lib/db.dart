@@ -371,6 +371,7 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> delete(Task t) async {
+    Log.i('Видалення: "${t.title}" (${t.kind.name}${t.isSubtask ? ', підзадача' : ''})');
     t.deleted = true;
     if (t.isProject) {
       for (final s in subtasksOf(t.id)) {
