@@ -8,8 +8,8 @@ import 'config.dart';
 import 'log.dart';
 
 class PreparedUpdate {
-  final String script, staging, appDir, exe;
-  PreparedUpdate(this.script, this.staging, this.appDir, this.exe);
+  final String script, vbs, staging, appDir, exe;
+  PreparedUpdate(this.script, this.vbs, this.staging, this.appDir, this.exe);
 }
 
 class UpdateInfo {
@@ -119,19 +119,28 @@ set "SRC=%~2"
 set "DST=%~3"
 set "EXE=%~4"
 set "LOG=%~5"
-echo %date% %time% update: waiting for pid %APPPID% >> "%LOG%"
-for /L %%i in (1,1,60) do (
-  tasklist /FI "PID eq %APPPID%" 2>nul | find " %APPPID% " >nul || goto copy
-  ping -n 2 127.0.0.1 >nul
-)
-echo %date% %time% update: process still running, copying anyway >> "%LOG%"
-:copy
-robocopy "%SRC%" "%DST%" /E /R:20 /W:1 /NP /NFL /NDL >> "%LOG%"
+echo %date% %time% update: start, old pid %APPPID% >> "%LOG%"
+rem wait 3 s for the old version to exit; robocopy then retries while files are locked
+ping -n 4 127.0.0.1 >nul
+robocopy "%SRC%" "%DST%" /E /R:60 /W:1 /NP /NFL /NDL >> "%LOG%"
 echo %date% %time% update: robocopy exit code %ERRORLEVEL% >> "%LOG%"
 start "" "%EXE%" --after-update
 echo %date% %time% update: started new version >> "%LOG%"
-'''.replaceAll('\n', '\r\n')); // cmd потребує CRLF, інакше goto може не знайти мітку
-    return PreparedUpdate(script.path, staging.path, appDir, exe);
+'''.replaceAll('\n', '\r\n')); // cmd потребує CRLF
+    // Запуск без вікон: wscript (без консолі) запускає cmd із прихованим вікном (0).
+    // Так дочірні програми (robocopy, ping) не відкривають власних консольних вікон.
+    final vbs = File(p.join(tmp.path, 'update.vbs'));
+    await vbs.writeAsString(r'''Set sh = CreateObject("WScript.Shell")
+Set a = WScript.Arguments
+q = Chr(34)
+line = "cmd.exe /c " & q & q & a(0) & q
+For i = 1 To a.Count - 1
+  line = line & " " & q & a(i) & q
+Next
+line = line & q
+sh.Run line, 0, False
+'''.replaceAll('\n', '\r\n'));
+    return PreparedUpdate(script.path, vbs.path, staging.path, appDir, exe);
   }
 
   /// Запустити заміну файлів. Після виклику програма має одразу завершитися.
@@ -139,8 +148,8 @@ echo %date% %time% update: started new version >> "%LOG%"
     final log = p.join(Log.dir, 'update.log');
     Log.i('Оновлення: запуск скрипта, журнал $log');
     await Process.start(
-      'cmd.exe',
-      ['/c', u.script, '$pid', u.staging, u.appDir, u.exe, log],
+      'wscript.exe',
+      ['//B', '//Nologo', u.vbs, u.script, '$pid', u.staging, u.appDir, u.exe, log],
       mode: ProcessStartMode.detached,
     );
   }
