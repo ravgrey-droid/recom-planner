@@ -383,11 +383,6 @@ class Store extends ChangeNotifier {
     await _checkParent(t);
   }
 
-  Future<void> undelete(Task t) async {
-    t.deleted = false;
-    if (t.isProject) {
-      await _db.update('tasks', {'deleted': 0}, where: 'parent_id = ?', whereArgs: [t.id]);
-    }
     await save(t);
   }
 

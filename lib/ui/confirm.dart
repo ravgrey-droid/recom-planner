@@ -43,3 +43,27 @@ Future<bool> confirmReopen(BuildContext context, Task t) async {
   );
   return res ?? false;
 }
+
+/// Підтвердження видалення (без «Повернути» — видалення остаточне).
+Future<bool> confirmDelete(BuildContext context, Task t, int items) async {
+  final what = t.isProject ? 'завдання' : t.isSubtask ? 'підзадачу' : t.isEvent ? 'подію' : 'справу';
+  final res = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text('Видалити $what?'),
+      content: Text([
+        t.title,
+        if (items > 0) 'Разом із пунктами ($items).',
+      ].join('\n\n')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Скасувати')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+          onPressed: () => Navigator.pop(c, true),
+          child: const Text('Видалити'),
+        ),
+      ],
+    ),
+  );
+  return res ?? false;
+}

@@ -241,30 +241,8 @@ class _SubtaskCard extends StatelessWidget {
               tooltip: 'Видалити підзадачу',
               icon: const Icon(Icons.delete_outline, size: 20),
               onPressed: () async {
-                final n = store.itemsOf(t.id).length;
-                final ok = await showDialog<bool>(
-                  context: context,
-                  builder: (c) => AlertDialog(
-                    title: const Text('Видалити підзадачу?'),
-                    content: Text(n > 0 ? '${t.title}\n\nРазом із пунктами ($n).' : t.title),
-                    actions: [
-                      TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Скасувати')),
-                      FilledButton(
-                        style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
-                        onPressed: () => Navigator.pop(c, true),
-                        child: const Text('Видалити'),
-                      ),
-                    ],
-                  ),
-                );
-                if (ok != true) return;
+                if (!await confirmDelete(context, t, store.itemsOf(t.id).length)) return;
                 await store.delete(t);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    content: Text('Видалено: ${t.title}'),
-                    action: SnackBarAction(label: 'Повернути', onPressed: () => store.undelete(t)),
-                  ));
-                }
               },
             ),
             const Icon(Icons.expand_more),

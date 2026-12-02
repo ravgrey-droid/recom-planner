@@ -522,16 +522,7 @@ class _HomePageState extends State<HomePage> {
       ],
       onSelected: (k) async {
         if (k == '__delete') {
-          await store.delete(t);
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text('Видалено: ${t.title}'),
-              action: SnackBarAction(
-                label: 'Повернути',
-                onPressed: () => store.undelete(t),
-              ),
-            ));
-          }
+          if (await confirmDelete(context, t, store.itemsOf(t.id).length)) await store.delete(t);
           return;
         }
         await options[k]!();
