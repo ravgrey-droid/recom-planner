@@ -1,7 +1,7 @@
 name: recom_planner
 description: RECOM Планувальник — задачі для дому, роботи, родини й команди з нагадуваннями.
 publish_to: none
-version: 0.7.0+12
+version: 0.7.1+13
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -30,3 +30,4 @@ flutter:
   assets:
     - assets/tray.ico
     - assets/icon.png
+    - CHANGELOG.md

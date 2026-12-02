@@ -10,6 +10,7 @@ import '../db.dart';
 import '../log.dart';
 import '../models.dart';
 import '../updater.dart';
+import 'changelog_dialog.dart';
 
 /// Налаштування у стилі «групи ліворуч — параметри праворуч».
 class SettingsDialog extends StatefulWidget {
@@ -433,7 +434,12 @@ class _SettingsDialogState extends State<SettingsDialog> {
         return [
           _header('Про програму'),
           ..._withDividers([
-            _row('RECOM Планувальник', 'Версія $appVersion, збірка $appBuild', const SizedBox()),
+            _row('RECOM Планувальник', 'Версія $appVersion, збірка $appBuild',
+                FilledButton.tonalIcon(
+                  icon: const Icon(Icons.history),
+                  label: const Text('Що нового'),
+                  onPressed: () => showChangelog(context),
+                )),
             _row('Файл налаштувань', config.configPath, const SizedBox()),
             _row('База задач', store.dbPath, const SizedBox()),
           ]),
