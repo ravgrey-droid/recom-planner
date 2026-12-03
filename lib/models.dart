@@ -329,6 +329,7 @@ class ChecklistItem {
   bool done;
   DateTime? doneAt;
   int sort;
+  int level; // рівень вкладеності: 0 — верхній
   DateTime updatedAt;
   bool deleted;
 
@@ -339,6 +340,7 @@ class ChecklistItem {
     this.done = false,
     this.doneAt,
     this.sort = 0,
+    this.level = 0,
     required this.updatedAt,
     this.deleted = false,
   });
@@ -350,6 +352,7 @@ class ChecklistItem {
         'done': done ? 1 : 0,
         'done_at': doneAt?.millisecondsSinceEpoch,
         'sort': sort,
+        'level': level,
         'updated_at': updatedAt.millisecondsSinceEpoch,
         'deleted': deleted ? 1 : 0,
       };
@@ -361,6 +364,7 @@ class ChecklistItem {
         done: (r['done'] as int? ?? 0) == 1,
         doneAt: r['done_at'] == null ? null : DateTime.fromMillisecondsSinceEpoch(r['done_at'] as int),
         sort: (r['sort'] as int?) ?? 0,
+        level: (r['level'] as int?) ?? 0,
         updatedAt: DateTime.fromMillisecondsSinceEpoch((r['updated_at'] as int?) ?? 0),
         deleted: (r['deleted'] as int? ?? 0) == 1,
       );

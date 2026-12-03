@@ -25,7 +25,7 @@ class Store extends ChangeNotifier {
     _db = await databaseFactoryFfi.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
-        version: 5,
+        version: 6,
         onUpgrade: (db, oldV, newV) async {
           if (oldV < 2) {
             await db.execute('ALTER TABLE tasks ADD COLUMN remind_stages TEXT');
@@ -50,10 +50,14 @@ class Store extends ChangeNotifier {
                 done INTEGER NOT NULL DEFAULT 0,
                 done_at INTEGER,
                 sort INTEGER NOT NULL DEFAULT 0,
+                level INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL,
                 deleted INTEGER NOT NULL DEFAULT 0
               )''');
             await db.execute('CREATE INDEX items_task ON checklist_items(task_id)');
+          }
+          if (oldV == 5) {
+            await db.execute('ALTER TABLE checklist_items ADD COLUMN level INTEGER NOT NULL DEFAULT 0');
           }
         },
         onCreate: (db, v) async {
@@ -100,6 +104,7 @@ class Store extends ChangeNotifier {
                 done INTEGER NOT NULL DEFAULT 0,
                 done_at INTEGER,
                 sort INTEGER NOT NULL DEFAULT 0,
+                level INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL,
                 deleted INTEGER NOT NULL DEFAULT 0
               )''');
@@ -271,11 +276,57 @@ class Store extends ChangeNotifier {
     if (t != null && t.done) await reopen(t); // новий пункт — задача знову не виконана
   }
 
+  /// Індекси «гілки»: пункт і всі наступні з глибшим рівнем (його вкладені пункти).
+  static List<int> _branch(List<ChecklistItem> list, int i) {
+    final out = [i];
+    for (var j = i + 1; j < list.length && list[j].level > list[i].level; j++) {
+      out.add(j);
+    }
+    return out;
+  }
+
+  /// Пункт і всі вкладені в нього.
+  List<ChecklistItem> branchOf(ChecklistItem it) {
+    final list = itemsOf(it.taskId);
+    final i = list.indexWhere((e) => e.id == it.id);
+    if (i < 0) return [it];
+    return _branch(list, i).map((j) => list[j]).toList();
+  }
+
+  /// Відмітка пункту: вкладені пункти отримують ту саму відмітку,
+  /// пункт-«батько» відмічається сам, коли відмічено все вкладене в нього.
   Future<void> toggleItem(ChecklistItem it) async {
-    it.done = !it.done;
-    it.doneAt = it.done ? DateTime.now() : null;
-    Log.d('пункт ${it.done ? '✓' : '○'}: "${it.text}"');
-    await _saveItem(it);
+    final list = itemsOf(it.taskId);
+    final i = list.indexWhere((e) => e.id == it.id);
+    if (i < 0) return;
+    final v = !it.done;
+    final now = DateTime.now();
+    final changed = <ChecklistItem>{};
+    for (final j in _branch(list, i)) {
+      if (list[j].done != v) {
+        list[j].done = v;
+        list[j].doneAt = v ? now : null;
+        changed.add(list[j]);
+      }
+    }
+    // батьки знизу вгору
+    var lvl = list[i].level;
+    for (var k = i - 1; k >= 0 && lvl > 0; k--) {
+      if (list[k].level < lvl) {
+        lvl = list[k].level;
+        final kids = _branch(list, k).skip(1);
+        final all = kids.every((j) => list[j].done);
+        if (list[k].done != all) {
+          list[k].done = all;
+          list[k].doneAt = all ? now : null;
+          changed.add(list[k]);
+        }
+      }
+    }
+    Log.d('пункт ${v ? '✓' : '○'}: "${it.text}" (змінено ${changed.length})');
+    for (final c in changed) {
+      await _saveItem(c);
+    }
     await reload();
     final t = taskById(it.taskId);
     if (t != null) await _autoState(t);
@@ -287,21 +338,59 @@ class Store extends ChangeNotifier {
     await reload();
   }
 
-  Future<void> deleteItem(ChecklistItem it) async {
-    it.deleted = true;
-    await _saveItem(it);
+  /// Видалити вибрані пункти разом з усім, що в них вкладено.
+  Future<void> deleteItems(String taskId, Set<String> ids) async {
+    final list = itemsOf(taskId);
+    final kill = <int>{};
+    for (var i = 0; i < list.length; i++) {
+      if (ids.contains(list[i].id)) kill.addAll(_branch(list, i));
+    }
+    for (final i in kill) {
+      list[i].deleted = true;
+      await _saveItem(list[i]);
+    }
+    Log.i('Видалено пунктів: ${kill.length}');
     await reload();
-    final t = taskById(it.taskId);
+    final t = taskById(taskId);
     if (t != null) await _autoState(t);
   }
 
+  /// Змінити рівень вибраних пунктів (delta +1 — вкласти, -1 — винести) разом з їхніми гілками.
+  /// Вкласти можна не глибше, ніж на рівень під попереднім пунктом.
+  Future<void> shiftItems(String taskId, Set<String> ids, int delta) async {
+    final list = itemsOf(taskId);
+    final done = <int>{};
+    for (var i = 0; i < list.length; i++) {
+      if (!ids.contains(list[i].id) || done.contains(i)) continue;
+      final br = _branch(list, i);
+      done.addAll(br);
+      final newLevel = list[i].level + delta;
+      final maxLevel = i == 0 ? 0 : list[i - 1].level + 1;
+      if (newLevel < 0 || newLevel > maxLevel || newLevel > 5) continue;
+      for (final j in br) {
+        list[j].level += delta;
+        await _saveItem(list[j]);
+      }
+    }
+    await reload();
+  }
+
+  /// Перетягування: пункт переїжджає разом із вкладеними в нього.
   Future<void> moveItem(String taskId, int oldIndex, int newIndex) async {
     final list = List.of(itemsOf(taskId));
-    if (newIndex > oldIndex) newIndex--;
-    final it = list.removeAt(oldIndex);
-    list.insert(newIndex, it);
+    final br = _branch(list, oldIndex);
+    final block = br.map((j) => list[j]).toList();
+    if (newIndex > oldIndex && newIndex <= br.last + 1) return; // усередину власної гілки
+    list.removeRange(br.first, br.last + 1);
+    var at = newIndex > oldIndex ? newIndex - block.length : newIndex;
+    at = at.clamp(0, list.length);
+    list.insertAll(at, block);
+    // перший пункт гілки не може бути глибше, ніж на рівень під попереднім
+    final maxLevel = at == 0 ? 0 : list[at - 1].level + 1;
+    final shift = block.first.level > maxLevel ? maxLevel - block.first.level : 0;
     for (var i = 0; i < list.length; i++) {
       list[i].sort = i;
+      if (shift != 0 && i >= at && i < at + block.length) list[i].level += shift;
       await _saveItem(list[i]);
     }
     await reload();

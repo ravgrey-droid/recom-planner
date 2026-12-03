@@ -84,4 +84,9 @@ void main() {
     expect(t.isProject, true);
     expect(t.isSubtask, false);
   });
+
+  test('рівень пункту зберігається', () {
+    final it = ChecklistItem(id: 'a', taskId: 't', text: 'БІНи', level: 1, updatedAt: DateTime(2026));
+    expect(ChecklistItem.fromRow(it.toRow()).level, 1);
+  });
 }
