@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import 'log.dart';
 import 'models.dart';
+import 'ui/format.dart' show dayOf;
 
 const _uuid = Uuid();
 
@@ -263,6 +264,94 @@ class Store extends ChangeNotifier {
   Future<void> _saveItem(ChecklistItem it) async {
     it.updatedAt = DateTime.now();
     await _db.insert('checklist_items', it.toRow(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  // ---------- клонування ----------
+
+  static final _datePrefix = RegExp(r'^\d{4}-\d{2}-\d{2}');
+
+  static String _ymd(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  /// Назва клону: дата на початку назви замінюється сьогоднішньою.
+  static String cloneTitle(String title, DateTime today) =>
+      _datePrefix.hasMatch(title) ? title.replaceFirst(_datePrefix, _ymd(today)) : title;
+
+  /// Невиконані пункти з виправленими рівнями (жоден не глибше, ніж на рівень під попереднім).
+  List<ChecklistItem> _openItems(String taskId) {
+    final out = <ChecklistItem>[];
+    for (final it in itemsOf(taskId)) {
+      if (it.done) continue;
+      final max = out.isEmpty ? 0 : out.last.level + 1;
+      out.add(ChecklistItem(
+        id: _uuid.v4(),
+        taskId: '',
+        text: it.text,
+        level: it.level > max ? max : it.level,
+        updatedAt: DateTime.now(),
+      ));
+    }
+    return out;
+  }
+
+  /// Скільки увійде в клон: невиконані пункти й підзадачі.
+  ({int items, int subtasks}) cloneSize(Task src) {
+    var items = _openItems(src.id).length;
+    var subs = 0;
+    for (final s in subtasksOf(src.id).where((s) => !s.done)) {
+      subs++;
+      items += _openItems(s.id).length;
+    }
+    return (items: items, subtasks: subs);
+  }
+
+  /// Клон завдання на сьогодні: лише невиконані пункти й підзадачі. Повертає id нового завдання.
+  Future<String> cloneProject(Task src) async {
+    final now = DateTime.now();
+    final today = dayOf(now);
+    final anchor = src.start ?? src.due;
+    final shift = anchor == null ? Duration.zero : today.difference(dayOf(anchor));
+    DateTime? moved(DateTime? d) => d == null
+        ? null
+        : DateTime(d.year, d.month, d.day + shift.inDays, d.hour, d.minute);
+
+    final c = newTask(spaceId: src.spaceId, title: cloneTitle(src.title, today))
+      ..kind = Kind.project
+      ..note = src.note
+      ..priority = src.priority
+      ..allDay = true
+      ..start = src.start == null ? (src.due == null ? today : null) : today
+      ..due = moved(src.due)
+      ..stages = List.of(src.stages);
+    c.recomputeReminder();
+    await _db.insert('tasks', c.toRow());
+    var sort = 0;
+    for (final it in _openItems(src.id)) {
+      await _db.insert('checklist_items', (ChecklistItem(
+              id: it.id, taskId: c.id, text: it.text, level: it.level, sort: sort++, updatedAt: now))
+          .toRow());
+    }
+    for (final s in subtasksOf(src.id).where((s) => !s.done)) {
+      final cs = newTask(spaceId: s.spaceId, title: s.title)
+        ..parentId = c.id
+        ..note = s.note
+        ..priority = s.priority
+        ..allDay = s.allDay
+        ..due = moved(s.due)
+        ..repeat = s.repeat
+        ..stages = List.of(s.stages);
+      cs.recomputeReminder();
+      await _db.insert('tasks', cs.toRow());
+      var ss = 0;
+      for (final it in _openItems(s.id)) {
+        await _db.insert('checklist_items', (ChecklistItem(
+                id: it.id, taskId: cs.id, text: it.text, level: it.level, sort: ss++, updatedAt: now))
+            .toRow());
+      }
+    }
+    Log.i('Клон завдання "${src.title}" → "${c.title}"');
+    await reload();
+    return c.id;
   }
 
   Future<void> addItem(String taskId, String text) async {

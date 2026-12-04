@@ -25,6 +25,32 @@ class ProjectPage extends StatelessWidget {
     await showTaskDialog(context, store, t, isNew: true);
   }
 
+  Future<void> _clone(BuildContext context, Task p) async {
+    final today = dayOf(DateTime.now());
+    final newTitle = Store.cloneTitle(p.title, today);
+    final size = store.cloneSize(p);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        icon: const Icon(Icons.copy_all_outlined, size: 36),
+        title: const Text('Клонувати на сьогодні?'),
+        content: Text('Буде створено «$newTitle» на ${formatDue(today, true).toLowerCase()}.\n\n'
+            'Увійдуть лише невиконані: пунктів — ${size.items}'
+            '${size.subtasks > 0 ? ', підзадач — ${size.subtasks}' : ''}.\n'
+            'Виконане лишиться в «${p.title}».'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Скасувати')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Клонувати')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final id = await store.cloneProject(p);
+    if (!context.mounted) return;
+    await Navigator.of(context).pushReplacement(MaterialPageRoute(
+        builder: (_) => ProjectPage(store: store, projectId: id)));
+  }
+
   Future<void> _toggleTask(BuildContext context, Task t) async {
     if (!t.done) {
       if (!await confirmComplete(context, t)) return;
@@ -56,8 +82,18 @@ class ProjectPage extends StatelessWidget {
 
         return Scaffold(
           appBar: AppBar(
-            title: Text(p.title),
+            title: Text(
+              p.title,
+              style: p.done
+                  ? const TextStyle(decoration: TextDecoration.lineThrough, color: Colors.grey)
+                  : null,
+            ),
             actions: [
+              IconButton(
+                tooltip: 'Клонувати на сьогодні (без виконаного)',
+                icon: const Icon(Icons.copy_all_outlined),
+                onPressed: () => _clone(context, p),
+              ),
               IconButton(
                 tooltip: 'Редагувати завдання',
                 icon: const Icon(Icons.edit_outlined),
