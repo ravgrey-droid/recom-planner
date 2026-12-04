@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../db.dart';
 import '../models.dart';
+import 'calendar.dart';
 import 'confirm.dart';
 import 'settings.dart';
 import 'format.dart';
@@ -23,6 +24,7 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   Store get store => widget.store;
   String? _space; // null — усі простори
+  int _tab = 0; // 0 — «Усі задачі», 1 — «Календар»
   bool _showDone = false;
   final _quick = TextEditingController();
   final _quickFocus = FocusNode();
@@ -73,6 +75,48 @@ class _HomePageState extends State<HomePage> {
         await ProjectPage.open(context, store, saved.id);
       }
     }
+  }
+
+  Widget _tabs(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget tab(int i, String label, IconData icon) {
+      final on = _tab == i;
+      return InkWell(
+        onTap: () => setState(() => _tab = i),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: on ? scheme.primary : Colors.transparent, width: 3)),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 18, color: on ? scheme.primary : scheme.onSurfaceVariant),
+            const SizedBox(width: 8),
+            Text(label,
+                style: TextStyle(
+                    fontSize: 15,
+                    color: on ? scheme.primary : scheme.onSurfaceVariant,
+                    fontWeight: on ? FontWeight.w600 : FontWeight.w400)),
+          ]),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: scheme.outlineVariant))),
+      child: Row(children: [
+        tab(0, 'Усі задачі', Icons.list_alt),
+        tab(1, 'Календар', Icons.calendar_month),
+      ]),
+    );
+  }
+
+  /// Нова справа з календаря: на день (без часу) або на конкретну годину.
+  Future<void> _createAt(DateTime day, {int? hour}) async {
+    final t = store.newTask(spaceId: _space ?? 'personal');
+    t.due = hour == null ? day : DateTime(day.year, day.month, day.day, hour);
+    t.allDay = hour == null;
+    await showTaskDialog(context, store, t, isNew: true);
   }
 
   /// Відкрити запис: завдання і підзадачі — сторінкою завдання, решту — діалогом.
@@ -153,7 +197,21 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
             const VerticalDivider(width: 1),
-            Expanded(child: _buildList(context)),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                _tabs(context),
+                Expanded(
+                  child: _tab == 0
+                      ? _buildList(context)
+                      : CalendarView(
+                          store: store,
+                          spaceId: _space,
+                          onOpen: _open,
+                          onCreate: _createAt,
+                        ),
+                ),
+              ]),
+            ),
           ]),
             ),
           ),

@@ -47,6 +47,10 @@ class Config {
   bool _b(String k, bool def) => (_data[k] as bool?) ?? def;
 
   /// «Згорнути» ховає вікно в трей (без кнопки на панелі завдань).
+  /// Календар: показувати виконане.
+  bool get calShowDone => _b('cal_show_done', true);
+  set calShowDone(bool v) => _data['cal_show_done'] = v;
+
   bool get minimizeToTray => _b('minimize_to_tray', true);
   set minimizeToTray(bool v) => _data['minimize_to_tray'] = v;
 

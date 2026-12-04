@@ -1,7 +1,7 @@
 name: recom_planner
 description: RECOM Планувальник — задачі для дому, роботи, родини й команди з нагадуваннями.
 publish_to: none
-version: 0.7.3+15
+version: 0.8.0+16
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
