@@ -367,7 +367,8 @@ class _ItemRowState extends State<_ItemRow> {
             Checkbox(value: it.done, onChanged: (_) => widget.onToggleDone()),
           Expanded(
             child: InkWell(
-              onTap: sel ? widget.onToggleSelect : widget.onToggleDone,
+              // відмітка «виконано» — лише кліком по квадратику; подвійний клік по тексту — редагування
+              onTap: sel ? widget.onToggleSelect : null,
               onDoubleTap: sel ? null : widget.onRename,
               child: Padding(
                 padding: EdgeInsets.symmetric(vertical: widget.dense ? 6 : 10),
