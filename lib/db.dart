@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
+import 'backup_rotation.dart';
 import 'log.dart';
 import 'models.dart';
 import 'ui/format.dart' show dayOf;
@@ -611,16 +612,11 @@ class Store extends ChangeNotifier {
   Future<String> backupToFolder(String folder) async {
     final path = await backupTo(folder);
     await setSetting('backup_last', '${DateTime.now().millisecondsSinceEpoch}');
-    final files = Directory(folder)
-        .listSync()
-        .whereType<File>()
-        .where((f) => p.basename(f.path).startsWith('recom-planner-') && f.path.endsWith('.db'))
-        .toList()
-      ..sort((a, b) => a.path.compareTo(b.path));
-    for (var i = 0; i < files.length - 14; i++) {
-      try {
-        files[i].deleteSync();
-      } catch (_) {}
+    // старі копії — у тижневі архіви, архіви старші ~3 місяців — видалити
+    try {
+      await BackupRotation.run(folder);
+    } catch (e, st) {
+      Log.e('Ротація резервних копій', e, st);
     }
     return path;
   }

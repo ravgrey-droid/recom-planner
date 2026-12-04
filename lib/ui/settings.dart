@@ -290,7 +290,9 @@ class _SettingsDialogState extends State<SettingsDialog> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                _row('Тека для копій', 'Зберігаються 14 останніх копій',
+                _row('Тека для копій',
+                    'Копії за 14 днів — окремими файлами. Коли копій більше 12, старші за 14 днів '
+                        'переносяться в тижневі архіви (.zip); архіви зберігаються 3 місяці',
                     OutlinedButton.icon(
                       icon: const Icon(Icons.folder_open),
                       label: const Text('Вибрати…'),

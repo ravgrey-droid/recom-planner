@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:recom_planner/backup_rotation.dart';
 import 'package:recom_planner/models.dart';
 
 void main() {
@@ -88,5 +89,12 @@ void main() {
   test('рівень пункту зберігається', () {
     final it = ChecklistItem(id: 'a', taskId: 't', text: 'БІНи', level: 1, updatedAt: DateTime(2026));
     expect(ChecklistItem.fromRow(it.toRow()).level, 1);
+  });
+
+  test('ISO-тиждень і назва архіву', () {
+    expect(BackupRotation.isoWeek(DateTime(2026, 12, 4)), (2026, 49));
+    expect(BackupRotation.isoWeek(DateTime(2027, 1, 1)), (2026, 53));
+    expect(BackupRotation.weekStart(2026, 49), DateTime(2026, 11, 30));
+    expect(BackupRotation.archiveName(2026, 9), 'recom-planner-week-2026-W09.zip');
   });
 }
