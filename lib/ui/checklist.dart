@@ -4,9 +4,18 @@ import '../db.dart';
 import '../models.dart';
 import 'format.dart';
 
+/// Чернетка пункту в режимі редагування: зміни застосовуються лише після «Зберегти».
+class _Draft {
+  final ChecklistItem item;
+  int level;
+  bool del = false;
+  _Draft(this.item) : level = item.level;
+}
+
 /// Пункти задачі з рівнями вкладеності.
-/// Звичайний режим: відмітка, перетягування за ручку, олівець при наведенні (або подвійний клік).
-/// Режим вибору: галки вибору, зверху — «Вкласти», «Винести», «Видалити» (з підтвердженням).
+/// Звичайний режим: відмітка, перетягування, при наведенні — «Винести», «Вкласти», олівець.
+/// Режим редагування («Вибрати»): галки вибору, «Винести», «Вкласти», «Видалити» — лише в чернетці;
+/// «Зберегти» застосовує (видалення — з підтвердженням), «Відмінити» — скасовує все.
 class ChecklistView extends StatefulWidget {
   final Store store;
   final String taskId;
@@ -20,10 +29,11 @@ class ChecklistView extends StatefulWidget {
 class _ChecklistViewState extends State<ChecklistView> {
   final _add = TextEditingController();
   final _addFocus = FocusNode();
-  bool _selecting = false;
+  List<_Draft>? _draft; // не null — режим редагування
   final Set<String> _selected = {};
 
   Store get store => widget.store;
+  bool get _editing => _draft != null;
 
   @override
   void dispose() {
@@ -59,108 +69,163 @@ class _ChecklistViewState extends State<ChecklistView> {
     if (r != null && r.trim().isNotEmpty) await store.renameItem(it, r.trim());
   }
 
-  void _exitSelect() => setState(() {
-        _selecting = false;
+  // ---------- чернетка ----------
+
+  void _startEdit(List<ChecklistItem> items) => setState(() {
+        _draft = items.map(_Draft.new).toList();
         _selected.clear();
       });
 
-  Future<void> _deleteSelected(List<ChecklistItem> items) async {
-    // разом із вкладеними пунктами
-    final ids = <String>{};
-    for (final it in items.where((e) => _selected.contains(e.id))) {
-      ids.addAll(store.branchOf(it).map((e) => e.id));
+  void _cancelEdit() => setState(() {
+        _draft = null;
+        _selected.clear();
+      });
+
+  bool get _dirty => _draft!.any((d) => d.del || d.level != d.item.level);
+
+  List<int> _branch(List<_Draft> l, int i) {
+    final out = [i];
+    for (var j = i + 1; j < l.length && l[j].level > l[i].level; j++) {
+      out.add(j);
     }
-    final doomed = items.where((e) => ids.contains(e.id)).toList();
-    if (doomed.isEmpty) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text('Видалити пункти (${doomed.length})?'),
-        content: SizedBox(
-          width: 480,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 360),
-            child: SingleChildScrollView(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                for (final it in doomed)
-                  Padding(
-                    padding: EdgeInsets.only(left: 16.0 * it.level, bottom: 4),
-                    child: Text('•  ${it.text}'),
-                  ),
-              ]),
+    return out;
+  }
+
+  void _shift(int delta) => setState(() {
+        final l = _draft!;
+        final seen = <int>{};
+        for (var i = 0; i < l.length; i++) {
+          if (!_selected.contains(l[i].item.id) || seen.contains(i)) continue;
+          final br = _branch(l, i);
+          seen.addAll(br);
+          final nl = l[i].level + delta;
+          final max = i == 0 ? 0 : l[i - 1].level + 1;
+          if (nl < 0 || nl > max || nl > 5) continue;
+          for (final j in br) {
+            l[j].level += delta;
+          }
+        }
+      });
+
+  void _markDelete() => setState(() {
+        final l = _draft!;
+        for (var i = 0; i < l.length; i++) {
+          if (_selected.contains(l[i].item.id)) {
+            for (final j in _branch(l, i)) {
+              l[j].del = true;
+            }
+          }
+        }
+        _selected.clear();
+      });
+
+  Future<void> _save() async {
+    final l = _draft!;
+    final doomed = l.where((d) => d.del).toList();
+    if (doomed.isNotEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text('Видалити пункти (${doomed.length})?'),
+          content: SizedBox(
+            width: 480,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 360),
+              child: SingleChildScrollView(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  for (final d in doomed)
+                    Padding(
+                      padding: EdgeInsets.only(left: 16.0 * d.item.level, bottom: 4),
+                      child: Text('•  ${d.item.text}'),
+                    ),
+                ]),
+              ),
             ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Назад')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Видалити і зберегти'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Скасувати')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Видалити'),
-          ),
-        ],
-      ),
+      );
+      if (ok != true) return;
+    }
+    await store.applyItemEdits(
+      widget.taskId,
+      {for (final d in l) if (!d.del && d.level != d.item.level) d.item.id: d.level},
+      {for (final d in doomed) d.item.id},
     );
-    if (ok != true) return;
-    await store.deleteItems(widget.taskId, _selected);
-    _exitSelect();
+    _cancelEdit();
   }
 
   Widget _toolbar(List<ChecklistItem> items) {
     if (items.isEmpty) return const SizedBox.shrink();
-    if (!_selecting) {
+    if (!_editing) {
       return Align(
         alignment: Alignment.centerRight,
         child: TextButton.icon(
           icon: const Icon(Icons.checklist_rtl, size: 18),
           label: const Text('Вибрати'),
-          onPressed: () => setState(() => _selecting = true),
+          onPressed: () => _startEdit(items),
         ),
       );
     }
+    final live = _draft!.where((d) => !d.del).toList();
     final n = _selected.length;
-    final all = n == items.length;
+    final all = n > 0 && n == live.length;
+    final scheme = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.fromLTRB(4, 0, 4, 4),
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.secondaryContainer,
-        borderRadius: BorderRadius.circular(10),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(color: scheme.secondaryContainer, borderRadius: BorderRadius.circular(10)),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.spaceBetween,
+        runSpacing: 4,
+        children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Checkbox(
+              tristate: true,
+              value: all ? true : (n == 0 ? false : null),
+              onChanged: (_) => setState(() {
+                if (all) {
+                  _selected.clear();
+                } else {
+                  _selected.addAll(live.map((d) => d.item.id));
+                }
+              }),
+            ),
+            SizedBox(width: 110, child: Text(n == 0 ? 'Виберіть пункти' : 'Вибрано: $n')),
+            TextButton.icon(
+              icon: const Icon(Icons.format_indent_decrease),
+              label: const Text('Винести'),
+              onPressed: n == 0 ? null : () => _shift(-1),
+            ),
+            TextButton.icon(
+              icon: const Icon(Icons.format_indent_increase),
+              label: const Text('Вкласти'),
+              onPressed: n == 0 ? null : () => _shift(1),
+            ),
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: Colors.red.shade700),
+              icon: const Icon(Icons.delete_outline),
+              label: const Text('Видалити'),
+              onPressed: n == 0 ? null : _markDelete,
+            ),
+          ]),
+          // «Відмінити» / «Зберегти» — окремо праворуч, далеко від «Видалити»
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            const SizedBox(width: 24),
+            OutlinedButton(onPressed: _cancelEdit, child: const Text('Відмінити')),
+            const SizedBox(width: 8),
+            FilledButton(onPressed: _dirty ? _save : _cancelEdit, child: const Text('Зберегти')),
+          ]),
+        ],
       ),
-      child: Row(children: [
-        Checkbox(
-          tristate: true,
-          value: all ? true : (n == 0 ? false : null),
-          onChanged: (_) => setState(() {
-            if (all) {
-              _selected.clear();
-            } else {
-              _selected.addAll(items.map((e) => e.id));
-            }
-          }),
-        ),
-        Text(n == 0 ? 'Виберіть пункти' : 'Вибрано: $n'),
-        const Spacer(),
-        TextButton.icon(
-          icon: const Icon(Icons.format_indent_decrease),
-          label: const Text('Винести'),
-          onPressed: n == 0 ? null : () => store.shiftItems(widget.taskId, _selected, -1),
-        ),
-        TextButton.icon(
-          icon: const Icon(Icons.format_indent_increase),
-          label: const Text('Вкласти'),
-          onPressed: n == 0 ? null : () => store.shiftItems(widget.taskId, _selected, 1),
-        ),
-        const SizedBox(width: 8),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
-          icon: const Icon(Icons.delete_outline, size: 18),
-          label: const Text('Видалити'),
-          onPressed: n == 0 ? null : () => _deleteSelected(items),
-        ),
-        const SizedBox(width: 4),
-        IconButton(tooltip: 'Готово', icon: const Icon(Icons.close), onPressed: _exitSelect),
-      ]),
     );
   }
 
@@ -170,36 +235,44 @@ class _ChecklistViewState extends State<ChecklistView> {
       listenable: store,
       builder: (context, _) {
         final items = store.itemsOf(widget.taskId);
-        _selected.removeWhere((id) => !items.any((e) => e.id == id));
+        if (_editing) {
+          // пункти, що зникли ззовні, прибираємо з чернетки
+          _draft!.removeWhere((d) => !items.any((e) => e.id == d.item.id));
+        }
+        final rows = _editing ? _draft! : items.map(_Draft.new).toList();
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _toolbar(items),
           ReorderableListView.builder(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             buildDefaultDragHandles: false,
-            itemCount: items.length,
+            itemCount: rows.length,
             onReorder: (a, b) => store.moveItem(widget.taskId, a, b),
             itemBuilder: (context, i) {
-              final it = items[i];
+              final d = rows[i];
+              final it = d.item;
               return _ItemRow(
                 key: ValueKey(it.id),
                 index: i,
                 item: it,
+                level: d.level,
+                pendingDelete: d.del,
                 dense: widget.dense,
-                selecting: _selecting,
+                selecting: _editing,
                 selected: _selected.contains(it.id),
                 onToggleDone: () => store.toggleItem(it),
                 onToggleSelect: () => setState(() {
+                  if (d.del) return;
                   if (!_selected.remove(it.id)) _selected.add(it.id);
                 }),
                 onRename: () => _rename(it),
-                onShift: (d) => store.shiftItems(widget.taskId, {it.id}, d),
-                canOutdent: it.level > 0,
-                canIndent: i > 0 && it.level <= items[i - 1].level,
+                onShift: (delta) => store.shiftItems(widget.taskId, {it.id}, delta),
+                canOutdent: d.level > 0,
+                canIndent: i > 0 && d.level <= rows[i - 1].level,
               );
             },
           ),
-          if (!_selecting)
+          if (!_editing)
             Padding(
               padding: const EdgeInsets.only(left: 30, right: 8),
               child: TextField(
@@ -223,6 +296,8 @@ class _ChecklistViewState extends State<ChecklistView> {
 class _ItemRow extends StatefulWidget {
   final int index;
   final ChecklistItem item;
+  final int level;
+  final bool pendingDelete;
   final bool dense, selecting, selected;
   final VoidCallback onToggleDone, onToggleSelect, onRename;
   final void Function(int delta) onShift;
@@ -231,6 +306,8 @@ class _ItemRow extends StatefulWidget {
     super.key,
     required this.index,
     required this.item,
+    required this.level,
+    required this.pendingDelete,
     required this.dense,
     required this.selecting,
     required this.selected,
@@ -261,6 +338,9 @@ class _ItemRowState extends State<_ItemRow> {
       child: Material(
         color: sel && widget.selected ? scheme.secondaryContainer.withAlpha(140) : Colors.transparent,
         child: Row(children: [
+          if (sel)
+            const SizedBox(width: 26)
+          else
           ReorderableDragStartListener(
             index: widget.index,
             child: const MouseRegion(
@@ -271,8 +351,13 @@ class _ItemRowState extends State<_ItemRow> {
               ),
             ),
           ),
-          SizedBox(width: 28.0 * it.level),
-          if (sel)
+          SizedBox(width: 28.0 * widget.level),
+          if (sel && widget.pendingDelete)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Icon(Icons.delete_outline, size: 20, color: Colors.red.shade700),
+            )
+          else if (sel)
             Checkbox(
               value: widget.selected,
               activeColor: Colors.red.shade700,
@@ -287,10 +372,12 @@ class _ItemRowState extends State<_ItemRow> {
               child: Padding(
                 padding: EdgeInsets.symmetric(vertical: widget.dense ? 6 : 10),
                 child: Text(
-                  it.text,
-                  style: it.done
-                      ? const TextStyle(decoration: TextDecoration.lineThrough, color: Colors.grey)
-                      : null,
+                  widget.pendingDelete ? '${it.text}   (буде видалено)' : it.text,
+                  style: widget.pendingDelete
+                      ? TextStyle(decoration: TextDecoration.lineThrough, color: Colors.red.shade700)
+                      : it.done
+                          ? const TextStyle(decoration: TextDecoration.lineThrough, color: Colors.grey)
+                          : null,
                 ),
               ),
             ),

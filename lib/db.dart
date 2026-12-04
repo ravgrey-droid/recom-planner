@@ -444,6 +444,23 @@ class Store extends ChangeNotifier {
     if (t != null) await _autoState(t);
   }
 
+  /// Застосувати зміни з режиму редагування: нові рівні й видалені пункти.
+  Future<void> applyItemEdits(String taskId, Map<String, int> levels, Set<String> deleted) async {
+    for (final it in itemsOf(taskId)) {
+      if (deleted.contains(it.id)) {
+        it.deleted = true;
+        await _saveItem(it);
+      } else if (levels[it.id] != null && levels[it.id] != it.level) {
+        it.level = levels[it.id]!;
+        await _saveItem(it);
+      }
+    }
+    Log.i('Пункти: змінено рівнів ${levels.length}, видалено ${deleted.length}');
+    await reload();
+    final t = taskById(taskId);
+    if (t != null) await _autoState(t);
+  }
+
   /// Змінити рівень вибраних пунктів (delta +1 — вкласти, -1 — винести) разом з їхніми гілками.
   /// Вкласти можна не глибше, ніж на рівень під попереднім пунктом.
   Future<void> shiftItems(String taskId, Set<String> ids, int delta) async {
