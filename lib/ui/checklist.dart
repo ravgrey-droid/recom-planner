@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../db.dart';
 import '../models.dart';
+import 'checklist_text_dialog.dart';
 import 'format.dart';
 
 /// Чернетка пункту в режимі редагування: зміни застосовуються лише після «Зберегти».
@@ -163,16 +164,22 @@ class _ChecklistViewState extends State<ChecklistView> {
   }
 
   Widget _toolbar(List<ChecklistItem> items) {
-    if (items.isEmpty) return const SizedBox.shrink();
+    if (items.isEmpty && _editing) return const SizedBox.shrink();
     if (!_editing) {
-      return Align(
-        alignment: Alignment.centerRight,
-        child: TextButton.icon(
-          icon: const Icon(Icons.checklist_rtl, size: 18),
-          label: const Text('Вибрати'),
-          onPressed: () => _startEdit(items),
+      return Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+        TextButton.icon(
+          icon: const Icon(Icons.edit_note, size: 20),
+          label: const Text('Текстом'),
+          onPressed: () => showChecklistTextDialog(
+              context, store, widget.taskId, store.taskById(widget.taskId)?.title ?? ''),
         ),
-      );
+        if (items.isNotEmpty)
+          TextButton.icon(
+            icon: const Icon(Icons.checklist_rtl, size: 18),
+            label: const Text('Вибрати'),
+            onPressed: () => _startEdit(items),
+          ),
+      ]);
     }
     final live = _draft!.where((d) => !d.del).toList();
     final n = _selected.length;

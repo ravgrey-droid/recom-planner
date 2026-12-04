@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recom_planner/backup_rotation.dart';
+import 'package:recom_planner/checklist_markdown.dart';
 import 'package:recom_planner/models.dart';
 
 void main() {
@@ -96,5 +97,19 @@ void main() {
     expect(BackupRotation.isoWeek(DateTime(2027, 1, 1)), (2026, 53));
     expect(BackupRotation.weekStart(2026, 49), DateTime(2026, 11, 30));
     expect(BackupRotation.archiveName(2026, 9), 'recom-planner-week-2026-W09.zip');
+  });
+
+  test('пункти ↔ markdown', () {
+    final lines = ChecklistMarkdown.parse(
+        '- [x] Гаспаров:\n  - [x] БІНи\n      - [ ] глибоко\n\nпросто текст\n  - [X] вкладений');
+    expect(lines.map((l) => l.level).toList(), [0, 1, 2, 0, 1]);
+    expect(lines[0].done, false); // не все вкладене виконано
+    expect(lines[3].text, 'просто текст');
+    expect(lines[3].done, true); // усе вкладене виконано
+    final items = [
+      ChecklistItem(id: '1', taskId: 't', text: 'А', level: 0, done: true, updatedAt: DateTime(2026)),
+      ChecklistItem(id: '2', taskId: 't', text: 'Б', level: 1, updatedAt: DateTime(2026)),
+    ];
+    expect(ChecklistMarkdown.toText(items), '- [x] А\n  - [ ] Б');
   });
 }

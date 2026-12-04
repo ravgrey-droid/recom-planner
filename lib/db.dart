@@ -6,6 +6,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
 import 'backup_rotation.dart';
+import 'checklist_markdown.dart';
 import 'log.dart';
 import 'models.dart';
 import 'ui/format.dart' show dayOf;
@@ -440,6 +441,47 @@ class Store extends ChangeNotifier {
       await _saveItem(list[i]);
     }
     Log.i('Видалено пунктів: ${kill.length}');
+    await reload();
+    final t = taskById(taskId);
+    if (t != null) await _autoState(t);
+  }
+
+  /// Що зміниться, якщо застосувати markdown-текст: які пункти буде видалено.
+  List<ChecklistItem> itemsRemovedBy(String taskId, List<MdLine> lines) {
+    final pool = List.of(itemsOf(taskId));
+    for (final l in lines) {
+      final i = pool.indexWhere((e) => e.text == l.text);
+      if (i >= 0) pool.removeAt(i);
+    }
+    return pool;
+  }
+
+  /// Замінити пункти текстом: однакові за текстом пункти зберігаються (з часом виконання),
+  /// нові додаються, зниклі — видаляються.
+  Future<void> syncItemsFromText(String taskId, List<MdLine> lines) async {
+    final old = List.of(itemsOf(taskId));
+    final used = <String>{};
+    final now = DateTime.now();
+    for (var i = 0; i < lines.length; i++) {
+      final l = lines[i];
+      var it = old.where((e) => !used.contains(e.id) && e.text == l.text).firstOrNull;
+      it ??= ChecklistItem(id: _uuid.v4(), taskId: taskId, text: l.text, updatedAt: now);
+      used.add(it.id);
+      if (it.done != l.done) {
+        it.done = l.done;
+        it.doneAt = l.done ? now : null;
+      }
+      it.level = l.level;
+      it.sort = i;
+      await _saveItem(it);
+    }
+    var removed = 0;
+    for (final o in old.where((e) => !used.contains(e.id))) {
+      o.deleted = true;
+      await _saveItem(o);
+      removed++;
+    }
+    Log.i('Пункти з тексту: ${lines.length} рядків, видалено $removed');
     await reload();
     final t = taskById(taskId);
     if (t != null) await _autoState(t);
