@@ -561,9 +561,6 @@ class Store extends ChangeNotifier {
     await _checkParent(t);
   }
 
-    await save(t);
-  }
-
   /// Задачі, для яких настав час нагадування і воно ще не показане.
   List<Task> dueReminders(DateTime now) =>
       tasks.where((t) => t.pendingFire(now) != null).toList();
