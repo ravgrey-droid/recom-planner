@@ -141,14 +141,14 @@ class _ChecklistViewState extends State<ChecklistView> {
         ),
         Text(n == 0 ? 'Виберіть пункти' : 'Вибрано: $n'),
         const Spacer(),
-        IconButton(
-          tooltip: 'Винести (рівень вище)',
+        TextButton.icon(
           icon: const Icon(Icons.format_indent_decrease),
+          label: const Text('Винести'),
           onPressed: n == 0 ? null : () => store.shiftItems(widget.taskId, _selected, -1),
         ),
-        IconButton(
-          tooltip: 'Вкласти (рівень нижче)',
+        TextButton.icon(
           icon: const Icon(Icons.format_indent_increase),
+          label: const Text('Вкласти'),
           onPressed: n == 0 ? null : () => store.shiftItems(widget.taskId, _selected, 1),
         ),
         const SizedBox(width: 8),
@@ -193,6 +193,9 @@ class _ChecklistViewState extends State<ChecklistView> {
                   if (!_selected.remove(it.id)) _selected.add(it.id);
                 }),
                 onRename: () => _rename(it),
+                onShift: (d) => store.shiftItems(widget.taskId, {it.id}, d),
+                canOutdent: it.level > 0,
+                canIndent: i > 0 && it.level <= items[i - 1].level,
               );
             },
           ),
@@ -222,6 +225,8 @@ class _ItemRow extends StatefulWidget {
   final ChecklistItem item;
   final bool dense, selecting, selected;
   final VoidCallback onToggleDone, onToggleSelect, onRename;
+  final void Function(int delta) onShift;
+  final bool canIndent, canOutdent;
   const _ItemRow({
     super.key,
     required this.index,
@@ -232,6 +237,9 @@ class _ItemRow extends StatefulWidget {
     required this.onToggleDone,
     required this.onToggleSelect,
     required this.onRename,
+    required this.onShift,
+    required this.canIndent,
+    required this.canOutdent,
   });
 
   @override
@@ -292,15 +300,27 @@ class _ItemRowState extends State<_ItemRow> {
               padding: const EdgeInsets.only(left: 8, right: 4),
               child: Text(formatDue(it.doneAt!, false), style: small),
             ),
-          // олівець лише при наведенні — менше візуального шуму
+          // кнопки лише при наведенні — менше візуального шуму
           SizedBox(
-            width: 40,
+            width: 120,
             child: !sel && _hover
-                ? IconButton(
-                    tooltip: 'Перейменувати',
-                    icon: const Icon(Icons.edit_outlined, size: 18),
-                    onPressed: widget.onRename,
-                  )
+                ? Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                    IconButton(
+                      tooltip: 'Винести (рівень вище)',
+                      icon: const Icon(Icons.format_indent_decrease, size: 18),
+                      onPressed: widget.canOutdent ? () => widget.onShift(-1) : null,
+                    ),
+                    IconButton(
+                      tooltip: 'Вкласти під пункт вище',
+                      icon: const Icon(Icons.format_indent_increase, size: 18),
+                      onPressed: widget.canIndent ? () => widget.onShift(1) : null,
+                    ),
+                    IconButton(
+                      tooltip: 'Перейменувати',
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      onPressed: widget.onRename,
+                    ),
+                  ])
                 : null,
           ),
         ]),
