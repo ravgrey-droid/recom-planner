@@ -241,12 +241,12 @@ class _HomePageState extends State<HomePage> {
     final inSpace = store.tasks.where((t) => _space == null || t.spaceId == _space).toList();
     // у загальному списку: справи, події та підзадачі з датою; завдання — окремою групою
     final visible = inSpace.where((t) => !t.isProject && (!t.isSubtask || t.due != null)).toList();
+    // завдання — від найновішого до найстарішого за датою (початок, інакше кінець, інакше створення)
+    DateTime projDate(Task t) => t.start ?? t.due ?? t.createdAt;
     final projects = inSpace.where((t) => t.isProject && !t.done).toList()
       ..sort((a, b) {
-        if (a.due == null && b.due == null) return a.createdAt.compareTo(b.createdAt);
-        if (a.due == null) return 1;
-        if (b.due == null) return -1;
-        return a.due!.compareTo(b.due!);
+        final c = projDate(b).compareTo(projDate(a));
+        return c != 0 ? c : b.createdAt.compareTo(a.createdAt);
       });
     final open = visible.where((t) => !t.done).toList()
       ..sort((a, b) {

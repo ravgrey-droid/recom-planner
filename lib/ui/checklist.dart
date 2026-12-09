@@ -249,13 +249,8 @@ class _ChecklistViewState extends State<ChecklistView> {
         final rows = _editing ? _draft! : items.map(_Draft.new).toList();
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _toolbar(items),
-          ReorderableListView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            buildDefaultDragHandles: false,
-            itemCount: rows.length,
-            onReorder: (a, b) => store.moveItem(widget.taskId, a, b),
-            itemBuilder: (context, i) {
+          // порядок пунктів змінюється в режимі «Текстом»; перетягування прибрано
+          ...List.generate(rows.length, (i) {
               final d = rows[i];
               final it = d.item;
               return _ItemRow(
@@ -277,11 +272,10 @@ class _ChecklistViewState extends State<ChecklistView> {
                 canOutdent: d.level > 0,
                 canIndent: i > 0 && d.level <= rows[i - 1].level,
               );
-            },
-          ),
+          }),
           if (!_editing)
             Padding(
-              padding: const EdgeInsets.only(left: 30, right: 8),
+              padding: const EdgeInsets.only(left: 0, right: 8),
               child: TextField(
                 controller: _add,
                 focusNode: _addFocus,
@@ -333,6 +327,15 @@ class _ItemRow extends StatefulWidget {
 class _ItemRowState extends State<_ItemRow> {
   bool _hover = false;
 
+  Widget _mini(String tip, IconData icon, VoidCallback? onTap) => IconButton(
+        tooltip: tip,
+        icon: Icon(icon, size: 16),
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+        onPressed: onTap,
+      );
+
   @override
   Widget build(BuildContext context) {
     final it = widget.item;
@@ -345,47 +348,34 @@ class _ItemRowState extends State<_ItemRow> {
       child: Material(
         color: sel && widget.selected ? scheme.secondaryContainer.withAlpha(140) : Colors.transparent,
         child: Row(children: [
-          if (sel)
-            const SizedBox(width: 26)
-          else
-          ReorderableDragStartListener(
-            index: widget.index,
-            child: const MouseRegion(
-              cursor: SystemMouseCursors.grab,
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 4),
-                child: Icon(Icons.drag_indicator, size: 18, color: Colors.grey),
-              ),
-            ),
-          ),
-          SizedBox(width: 28.0 * widget.level),
+          SizedBox(width: 8 + 24.0 * widget.level),
+          // у режимі вибору — галка вибору зліва
           if (sel && widget.pendingDelete)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Icon(Icons.delete_outline, size: 20, color: Colors.red.shade700),
+              padding: const EdgeInsets.only(right: 6),
+              child: Icon(Icons.delete_outline, size: 18, color: Colors.red.shade700),
             )
           else if (sel)
             Checkbox(
               value: widget.selected,
+              visualDensity: VisualDensity.compact,
               activeColor: Colors.red.shade700,
               onChanged: (_) => widget.onToggleSelect(),
-            )
-          else
-            Checkbox(value: it.done, onChanged: (_) => widget.onToggleDone()),
+            ),
           Expanded(
             child: InkWell(
-              // відмітка «виконано» — лише кліком по квадратику; подвійний клік по тексту — редагування
               onTap: sel ? widget.onToggleSelect : null,
               onDoubleTap: sel ? null : widget.onRename,
               child: Padding(
-                padding: EdgeInsets.symmetric(vertical: widget.dense ? 6 : 10),
+                padding: EdgeInsets.symmetric(vertical: widget.dense ? 3 : 5),
                 child: Text(
                   widget.pendingDelete ? '${it.text}   (буде видалено)' : it.text,
-                  style: widget.pendingDelete
-                      ? TextStyle(decoration: TextDecoration.lineThrough, color: Colors.red.shade700)
-                      : it.done
-                          ? const TextStyle(decoration: TextDecoration.lineThrough, color: Colors.grey)
-                          : null,
+                  style: (widget.pendingDelete
+                          ? TextStyle(decoration: TextDecoration.lineThrough, color: Colors.red.shade700)
+                          : it.done
+                              ? const TextStyle(decoration: TextDecoration.lineThrough, color: Colors.grey)
+                              : const TextStyle())
+                      .copyWith(fontSize: 13.5, height: 1.25),
                 ),
               ),
             ),
@@ -397,27 +387,26 @@ class _ItemRowState extends State<_ItemRow> {
             ),
           // кнопки лише при наведенні — менше візуального шуму
           SizedBox(
-            width: 120,
+            width: 96,
             child: !sel && _hover
                 ? Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                    IconButton(
-                      tooltip: 'Винести (рівень вище)',
-                      icon: const Icon(Icons.format_indent_decrease, size: 18),
-                      onPressed: widget.canOutdent ? () => widget.onShift(-1) : null,
-                    ),
-                    IconButton(
-                      tooltip: 'Вкласти під пункт вище',
-                      icon: const Icon(Icons.format_indent_increase, size: 18),
-                      onPressed: widget.canIndent ? () => widget.onShift(1) : null,
-                    ),
-                    IconButton(
-                      tooltip: 'Перейменувати',
-                      icon: const Icon(Icons.edit_outlined, size: 18),
-                      onPressed: widget.onRename,
-                    ),
+                    _mini('Винести (рівень вище)', Icons.format_indent_decrease,
+                        widget.canOutdent ? () => widget.onShift(-1) : null),
+                    _mini('Вкласти під пункт вище', Icons.format_indent_increase,
+                        widget.canIndent ? () => widget.onShift(1) : null),
+                    _mini('Перейменувати', Icons.edit_outlined, widget.onRename),
                   ])
                 : null,
           ),
+          // відмітка «виконано» — праворуч, після олівця
+          if (!sel)
+            Checkbox(
+              value: it.done,
+              visualDensity: VisualDensity.compact,
+              onChanged: (_) => widget.onToggleDone(),
+            )
+          else
+            const SizedBox(width: 40),
         ]),
       ),
     );
