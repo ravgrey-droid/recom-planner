@@ -110,6 +110,7 @@ class Task {
   Kind kind;
   String? parentId; // підзадача → id завдання
   DateTime? start; // початок періоду завдання
+  String? clonedFrom; // клон → id завдання, з якого клоновано
   Repeat repeat;
   bool done;
   DateTime? doneAt;
@@ -132,6 +133,7 @@ class Task {
     this.kind = Kind.todo,
     this.parentId,
     this.start,
+    this.clonedFrom,
     this.repeat = Repeat.none,
     this.done = false,
     this.doneAt,
@@ -282,6 +284,7 @@ class Task {
         'kind': kind.name,
         'parent_id': parentId,
         'start': start?.millisecondsSinceEpoch,
+        'cloned_from': clonedFrom,
         'snooze_until': snoozeUntil?.millisecondsSinceEpoch,
       };
 
@@ -310,6 +313,7 @@ class Task {
       kind: Kind.values.firstWhere((e) => e.name == r['kind'], orElse: () => Kind.todo),
       parentId: r['parent_id'] as String?,
       start: t('start'),
+      clonedFrom: r['cloned_from'] as String?,
       priority: Priority.values[((r['priority'] as int?) ?? 0).clamp(0, Priority.values.length - 1)],
       snoozeUntil: t('snooze_until'),
     );

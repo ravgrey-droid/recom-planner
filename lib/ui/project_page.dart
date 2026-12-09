@@ -26,26 +26,47 @@ class ProjectPage extends StatelessWidget {
   }
 
   Future<void> _clone(BuildContext context, Task p) async {
-    final today = dayOf(DateTime.now());
-    final newTitle = Store.cloneTitle(p.title, today);
+    final now = DateTime.now();
+    var day = Store.defaultCloneDay(p, now);
     final size = store.cloneSize(p);
     final ok = await showDialog<bool>(
       context: context,
-      builder: (c) => AlertDialog(
-        icon: const Icon(Icons.copy_all_outlined, size: 36),
-        title: const Text('Клонувати на сьогодні?'),
-        content: Text('Буде створено «$newTitle» на ${formatDue(today, true).toLowerCase()}.\n\n'
-            'Увійдуть лише невиконані: пунктів — ${size.items}'
-            '${size.subtasks > 0 ? ', підзадач — ${size.subtasks}' : ''}.\n'
-            'Виконане лишиться в «${p.title}».'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Скасувати')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Клонувати')),
-        ],
+      builder: (c) => StatefulBuilder(
+        builder: (c, setD) => AlertDialog(
+          icon: const Icon(Icons.copy_all_outlined, size: 36),
+          title: const Text('Клонувати завдання?'),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const Text('На дату:  '),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.event_outlined, size: 18),
+                label: Text(formatDue(day, true)),
+                onPressed: () async {
+                  final d = await showDatePicker(
+                    context: c,
+                    initialDate: day,
+                    firstDate: DateTime(now.year - 1),
+                    lastDate: DateTime(now.year + 10),
+                  );
+                  if (d != null) setD(() => day = d);
+                },
+              ),
+            ]),
+            const SizedBox(height: 12),
+            Text('Буде створено «${Store.cloneTitle(p.title, day)}».\n\n'
+                'Увійдуть лише невиконані: пунктів — ${size.items}'
+                '${size.subtasks > 0 ? ', підзадач — ${size.subtasks}' : ''}.\n'
+                'Виконане лишиться в «${p.title}».'),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Скасувати')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Клонувати')),
+          ],
+        ),
       ),
     );
     if (ok != true) return;
-    final id = await store.cloneProject(p);
+    final id = await store.cloneProject(p, day);
     if (!context.mounted) return;
     await Navigator.of(context).pushReplacement(MaterialPageRoute(
         builder: (_) => ProjectPage(store: store, projectId: id)));
@@ -77,6 +98,8 @@ class ProjectPage extends StatelessWidget {
         final prog = store.progressOf(p);
         final subs = store.subtasksOf(p.id);
         final space = store.spaceById(p.spaceId);
+        final srcT = p.clonedFrom == null ? null : store.taskById(p.clonedFrom!);
+        final src = srcT == null || srcT.deleted ? null : srcT;
         final pColor = Color(priorityColors[p.priority]!);
         final now = DateTime.now();
 
@@ -90,7 +113,7 @@ class ProjectPage extends StatelessWidget {
             ),
             actions: [
               IconButton(
-                tooltip: 'Клонувати на сьогодні (без виконаного)',
+                tooltip: 'Клонувати (без виконаного)',
                 icon: const Icon(Icons.copy_all_outlined),
                 onPressed: () => _clone(context, p),
               ),
@@ -150,6 +173,14 @@ class ProjectPage extends StatelessWidget {
                         Text(space.name),
                       ]),
                     if (p.done) const Text('Виконано', style: TextStyle(color: Colors.green)),
+                    if (src != null)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(4),
+                        onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                            builder: (_) => ProjectPage(store: store, projectId: src.id))),
+                        child: Text('Клон з «${src.title}»',
+                            style: TextStyle(color: theme.colorScheme.primary, decoration: TextDecoration.underline)),
+                      ),
                   ]),
                 ),
                 if (!prog.isEmpty)

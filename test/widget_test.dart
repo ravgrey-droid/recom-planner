@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recom_planner/backup_rotation.dart';
 import 'package:recom_planner/checklist_markdown.dart';
+import 'package:recom_planner/db.dart';
 import 'package:recom_planner/models.dart';
 
 void main() {
@@ -111,5 +112,13 @@ void main() {
       ChecklistItem(id: '2', taskId: 't', text: 'Б', level: 1, updatedAt: DateTime(2026)),
     ];
     expect(ChecklistMarkdown.toText(items), '- [x] А\n  - [ ] Б');
+  });
+
+  test('день клону: завтра, для роботи — наступний робочий', () {
+    Task t(String space) => Task(id: '1', spaceId: space, title: 'x', createdAt: DateTime(2026), updatedAt: DateTime(2026));
+    final fri = DateTime(2026, 12, 11, 18); // пʼятниця
+    expect(Store.defaultCloneDay(t('work'), fri), DateTime(2026, 12, 14));
+    expect(Store.defaultCloneDay(t('home'), fri), DateTime(2026, 12, 12));
+    expect(Store.defaultCloneDay(t('work'), DateTime(2026, 12, 9)), DateTime(2026, 12, 10));
   });
 }

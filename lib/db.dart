@@ -28,7 +28,7 @@ class Store extends ChangeNotifier {
     _db = await databaseFactoryFfi.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
-        version: 6,
+        version: 7,
         onUpgrade: (db, oldV, newV) async {
           if (oldV < 2) {
             await db.execute('ALTER TABLE tasks ADD COLUMN remind_stages TEXT');
@@ -62,6 +62,9 @@ class Store extends ChangeNotifier {
           if (oldV == 5) {
             await db.execute('ALTER TABLE checklist_items ADD COLUMN level INTEGER NOT NULL DEFAULT 0');
           }
+          if (oldV < 7) {
+            await db.execute('ALTER TABLE tasks ADD COLUMN cloned_from TEXT');
+          }
         },
         onCreate: (db, v) async {
           await db.execute('''
@@ -88,6 +91,7 @@ class Store extends ChangeNotifier {
               kind TEXT NOT NULL DEFAULT 'todo',
               parent_id TEXT,
               start INTEGER,
+              cloned_from TEXT,
               remind_at INTEGER,
               notified_at INTEGER,
               repeat TEXT NOT NULL DEFAULT 'none',
@@ -275,7 +279,18 @@ class Store extends ChangeNotifier {
   static String _ymd(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-  /// Назва клону: дата на початку назви замінюється сьогоднішньою.
+  /// День клону за замовчуванням: завтра; для простору «Робота» — наступний робочий день.
+  static DateTime defaultCloneDay(Task src, DateTime now) {
+    var d = DateTime(now.year, now.month, now.day + 1);
+    if (src.spaceId == 'work') {
+      while (d.weekday == DateTime.saturday || d.weekday == DateTime.sunday) {
+        d = DateTime(d.year, d.month, d.day + 1);
+      }
+    }
+    return d;
+  }
+
+  /// Назва клону: дата на початку назви замінюється датою клону.
   static String cloneTitle(String title, DateTime today) =>
       _datePrefix.hasMatch(title) ? title.replaceFirst(_datePrefix, _ymd(today)) : title;
 
@@ -307,10 +322,10 @@ class Store extends ChangeNotifier {
     return (items: items, subtasks: subs);
   }
 
-  /// Клон завдання на сьогодні: лише невиконані пункти й підзадачі. Повертає id нового завдання.
-  Future<String> cloneProject(Task src) async {
+  /// Клон завдання на вибраний день: лише невиконані пункти й підзадачі. Повертає id нового завдання.
+  Future<String> cloneProject(Task src, DateTime day) async {
     final now = DateTime.now();
-    final today = dayOf(now);
+    final today = dayOf(day);
     final anchor = src.start ?? src.due;
     final shift = anchor == null ? Duration.zero : today.difference(dayOf(anchor));
     DateTime? moved(DateTime? d) => d == null
@@ -324,7 +339,8 @@ class Store extends ChangeNotifier {
       ..allDay = true
       ..start = src.start == null ? (src.due == null ? today : null) : today
       ..due = moved(src.due)
-      ..stages = List.of(src.stages);
+      ..stages = List.of(src.stages)
+      ..clonedFrom = src.id;
     c.recomputeReminder();
     await _db.insert('tasks', c.toRow());
     var sort = 0;
