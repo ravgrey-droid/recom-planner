@@ -74,7 +74,7 @@ class ProjectPage extends StatelessWidget {
 
   Future<void> _toggleTask(BuildContext context, Task t) async {
     if (!t.done) {
-      if (!await confirmComplete(context, t)) return;
+      if (!await confirmComplete(context, t, openItems: store.itemsOf(t.id).where((i) => !i.done).length)) return;
       await store.complete(t);
     } else {
       if (!await confirmReopen(context, t)) return;

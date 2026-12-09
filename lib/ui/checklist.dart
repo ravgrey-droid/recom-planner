@@ -9,8 +9,11 @@ import 'format.dart';
 class _Draft {
   final ChecklistItem item;
   int level;
+  bool done;
   bool del = false;
-  _Draft(this.item) : level = item.level;
+  _Draft(this.item)
+      : level = item.level,
+        done = item.done;
 }
 
 /// Пункти задачі з рівнями вкладеності.
@@ -82,7 +85,7 @@ class _ChecklistViewState extends State<ChecklistView> {
         _selected.clear();
       });
 
-  bool get _dirty => _draft!.any((d) => d.del || d.level != d.item.level);
+  bool get _dirty => _draft!.any((d) => d.del || d.level != d.item.level || d.done != d.item.done);
 
   List<int> _branch(List<_Draft> l, int i) {
     final out = [i];
@@ -119,6 +122,19 @@ class _ChecklistViewState extends State<ChecklistView> {
         }
         _selected.clear();
       });
+
+  /// Позначити вибрані (разом із вкладеними) виконаними / невиконаними — у чернетці.
+  void _markDone(bool v) {
+    final l = _draft!;
+    setState(() {
+      for (var i = 0; i < l.length; i++) {
+        if (!_selected.contains(l[i].item.id) || l[i].del) continue;
+        for (final j in _branch(l, i)) {
+          l[j].done = v;
+        }
+      }
+    });
+  }
 
   Future<void> _save() async {
     final l = _draft!;
@@ -159,6 +175,7 @@ class _ChecklistViewState extends State<ChecklistView> {
       widget.taskId,
       {for (final d in l) if (!d.del && d.level != d.item.level) d.item.id: d.level},
       {for (final d in doomed) d.item.id},
+      done: {for (final d in l) if (!d.del && d.done != d.item.done) d.item.id: d.done},
     );
     _cancelEdit();
   }
@@ -206,7 +223,17 @@ class _ChecklistViewState extends State<ChecklistView> {
                 }
               }),
             ),
-            SizedBox(width: 110, child: Text(n == 0 ? 'Виберіть пункти' : 'Вибрано: $n')),
+            SizedBox(width: 96, child: Text(n == 0 ? 'Вибрати всі' : (all ? 'Вибрано всі' : 'Вибрано: $n'))),
+            TextButton.icon(
+              icon: const Icon(Icons.check_box_outlined),
+              label: const Text('Виконано'),
+              onPressed: n == 0 ? null : () => _markDone(true),
+            ),
+            TextButton.icon(
+              icon: const Icon(Icons.check_box_outline_blank),
+              label: const Text('Не виконано'),
+              onPressed: n == 0 ? null : () => _markDone(false),
+            ),
             TextButton.icon(
               icon: const Icon(Icons.format_indent_decrease),
               label: const Text('Винести'),
@@ -259,6 +286,7 @@ class _ChecklistViewState extends State<ChecklistView> {
                 item: it,
                 level: d.level,
                 pendingDelete: d.del,
+                done: d.done,
                 dense: widget.dense,
                 selecting: _editing,
                 selected: _selected.contains(it.id),
@@ -299,6 +327,7 @@ class _ItemRow extends StatefulWidget {
   final ChecklistItem item;
   final int level;
   final bool pendingDelete;
+  final bool done;
   final bool dense, selecting, selected;
   final VoidCallback onToggleDone, onToggleSelect, onRename;
   final void Function(int delta) onShift;
@@ -309,6 +338,7 @@ class _ItemRow extends StatefulWidget {
     required this.item,
     required this.level,
     required this.pendingDelete,
+    required this.done,
     required this.dense,
     required this.selecting,
     required this.selected,
@@ -372,7 +402,7 @@ class _ItemRowState extends State<_ItemRow> {
                   widget.pendingDelete ? '${it.text}   (буде видалено)' : it.text,
                   style: (widget.pendingDelete
                           ? TextStyle(decoration: TextDecoration.lineThrough, color: Colors.red.shade700)
-                          : it.done
+                          : widget.done
                               ? const TextStyle(decoration: TextDecoration.lineThrough, color: Colors.grey)
                               : const TextStyle())
                       .copyWith(fontSize: 13.5, height: 1.25),
@@ -406,7 +436,10 @@ class _ItemRowState extends State<_ItemRow> {
               onChanged: (_) => widget.onToggleDone(),
             )
           else
-            const SizedBox(width: 40),
+            SizedBox(
+              width: 40,
+              child: widget.done ? Icon(Icons.check, size: 18, color: scheme.primary) : null,
+            ),
         ]),
       ),
     );

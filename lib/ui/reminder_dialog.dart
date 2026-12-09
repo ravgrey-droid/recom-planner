@@ -166,7 +166,7 @@ class _ReminderRow extends StatelessWidget {
           icon: const Icon(Icons.check),
           label: const Text('Виконати'),
           onPressed: () async {
-            if (await confirmComplete(context, task)) {
+            if (await confirmComplete(context, task, openItems: store.itemsOf(task.id).where((i) => !i.done).length)) {
               await store.complete(task);
               onHandled();
             }

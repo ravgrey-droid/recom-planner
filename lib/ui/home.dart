@@ -449,7 +449,7 @@ class _HomePageState extends State<HomePage> {
           shape: const CircleBorder(),
           onChanged: (v) async {
             if (v == true) {
-              if (!await confirmComplete(context, t)) return;
+              if (!await confirmComplete(context, t, openItems: store.itemsOf(t.id).where((i) => !i.done).length)) return;
               final next = await store.complete(t);
               if (next != null && context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(

@@ -209,6 +209,12 @@ class Store extends ChangeNotifier {
     } else {
       t.done = true;
       t.doneAt = DateTime.now();
+      // завдання виконане — невиконані пункти теж закриваються
+      for (final it in itemsOf(t.id).where((i) => !i.done)) {
+        it.done = true;
+        it.doneAt = t.doneAt;
+        await _saveItem(it);
+      }
     }
     if (next != null) {
       // повторювана задача: пункти знову невідмічені на наступний раз
@@ -504,17 +510,29 @@ class Store extends ChangeNotifier {
   }
 
   /// Застосувати зміни з режиму редагування: нові рівні й видалені пункти.
-  Future<void> applyItemEdits(String taskId, Map<String, int> levels, Set<String> deleted) async {
+  Future<void> applyItemEdits(String taskId, Map<String, int> levels, Set<String> deleted,
+      {Map<String, bool> done = const {}}) async {
+    final now = DateTime.now();
     for (final it in itemsOf(taskId)) {
       if (deleted.contains(it.id)) {
         it.deleted = true;
         await _saveItem(it);
-      } else if (levels[it.id] != null && levels[it.id] != it.level) {
-        it.level = levels[it.id]!;
-        await _saveItem(it);
+        continue;
       }
+      var changed = false;
+      if (levels[it.id] != null && levels[it.id] != it.level) {
+        it.level = levels[it.id]!;
+        changed = true;
+      }
+      final d = done[it.id];
+      if (d != null && d != it.done) {
+        it.done = d;
+        it.doneAt = d ? now : null;
+        changed = true;
+      }
+      if (changed) await _saveItem(it);
     }
-    Log.i('Пункти: змінено рівнів ${levels.length}, видалено ${deleted.length}');
+    Log.i('Пункти: змінено рівнів ${levels.length}, відміток ${done.length}, видалено ${deleted.length}');
     await reload();
     final t = taskById(taskId);
     if (t != null) await _autoState(t);

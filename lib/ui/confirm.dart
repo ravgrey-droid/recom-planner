@@ -3,13 +3,13 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 
 /// Підтвердження перед позначкою «виконано».
-Future<bool> confirmComplete(BuildContext context, Task t) async {
+Future<bool> confirmComplete(BuildContext context, Task t, {int openItems = 0}) async {
   final res = await showDialog<bool>(
     context: context,
     builder: (c) => AlertDialog(
       title: const Text('Позначити виконаною?'),
       content: Text(t.repeat == Repeat.none
-          ? t.title
+          ? (openItems > 0 ? '${t.title}\n\nНевиконані пункти ($openItems) теж буде позначено виконаними.' : t.title)
           : '${t.title}\n\nЗадача повторюється — вона перейде на наступну дату.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Скасувати')),
