@@ -17,7 +17,8 @@ class _Draft {
 }
 
 /// Пункти задачі з рівнями вкладеності.
-/// Звичайний режим: відмітка, перетягування, при наведенні — «Винести», «Вкласти», олівець.
+/// Звичайний режим: відмітка праворуч, подвійний клік — перейменувати.
+/// Додавання пунктів і рівні — у режимі «Текстом».
 /// Режим редагування («Вибрати»): галки вибору, «Винести», «Вкласти», «Видалити» — лише в чернетці;
 /// «Зберегти» застосовує (видалення — з підтвердженням), «Відмінити» — скасовує все.
 class ChecklistView extends StatefulWidget {
@@ -31,28 +32,11 @@ class ChecklistView extends StatefulWidget {
 }
 
 class _ChecklistViewState extends State<ChecklistView> {
-  final _add = TextEditingController();
-  final _addFocus = FocusNode();
   List<_Draft>? _draft; // не null — режим редагування
   final Set<String> _selected = {};
 
   Store get store => widget.store;
   bool get _editing => _draft != null;
-
-  @override
-  void dispose() {
-    _add.dispose();
-    _addFocus.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    final text = _add.text.trim();
-    if (text.isEmpty) return;
-    _add.clear();
-    await store.addItem(widget.taskId, text);
-    _addFocus.requestFocus();
-  }
 
   Future<void> _rename(ChecklistItem it) async {
     final c = TextEditingController(text: it.text);
@@ -296,26 +280,8 @@ class _ChecklistViewState extends State<ChecklistView> {
                   if (!_selected.remove(it.id)) _selected.add(it.id);
                 }),
                 onRename: () => _rename(it),
-                onShift: (delta) => store.shiftItems(widget.taskId, {it.id}, delta),
-                canOutdent: d.level > 0,
-                canIndent: i > 0 && d.level <= rows[i - 1].level,
               );
           }),
-          if (!_editing)
-            Padding(
-              padding: const EdgeInsets.only(left: 0, right: 8),
-              child: TextField(
-                controller: _add,
-                focusNode: _addFocus,
-                decoration: const InputDecoration(
-                  hintText: 'Додати пункт і натиснути Enter',
-                  prefixIcon: Icon(Icons.add, size: 20),
-                  isDense: true,
-                  border: InputBorder.none,
-                ),
-                onSubmitted: (_) => _submit(),
-              ),
-            ),
         ]);
       },
     );
@@ -330,8 +296,6 @@ class _ItemRow extends StatefulWidget {
   final bool done;
   final bool dense, selecting, selected;
   final VoidCallback onToggleDone, onToggleSelect, onRename;
-  final void Function(int delta) onShift;
-  final bool canIndent, canOutdent;
   const _ItemRow({
     super.key,
     required this.index,
@@ -345,9 +309,6 @@ class _ItemRow extends StatefulWidget {
     required this.onToggleDone,
     required this.onToggleSelect,
     required this.onRename,
-    required this.onShift,
-    required this.canIndent,
-    required this.canOutdent,
   });
 
   @override
@@ -356,15 +317,6 @@ class _ItemRow extends StatefulWidget {
 
 class _ItemRowState extends State<_ItemRow> {
   bool _hover = false;
-
-  Widget _mini(String tip, IconData icon, VoidCallback? onTap) => IconButton(
-        tooltip: tip,
-        icon: Icon(icon, size: 16),
-        visualDensity: VisualDensity.compact,
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-        onPressed: onTap,
-      );
 
   @override
   Widget build(BuildContext context) {
@@ -376,7 +328,9 @@ class _ItemRowState extends State<_ItemRow> {
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: Material(
-        color: sel && widget.selected ? scheme.secondaryContainer.withAlpha(140) : Colors.transparent,
+        color: sel && widget.selected
+            ? scheme.secondaryContainer.withAlpha(140)
+            : (_hover ? scheme.onSurface.withAlpha(12) : Colors.transparent),
         child: Row(children: [
           SizedBox(width: 8 + 24.0 * widget.level),
           // у режимі вибору — галка вибору зліва
@@ -415,20 +369,7 @@ class _ItemRowState extends State<_ItemRow> {
               padding: const EdgeInsets.only(left: 8, right: 4),
               child: Text(formatDue(it.doneAt!, false), style: small),
             ),
-          // кнопки лише при наведенні — менше візуального шуму
-          SizedBox(
-            width: 96,
-            child: !sel && _hover
-                ? Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                    _mini('Винести (рівень вище)', Icons.format_indent_decrease,
-                        widget.canOutdent ? () => widget.onShift(-1) : null),
-                    _mini('Вкласти під пункт вище', Icons.format_indent_increase,
-                        widget.canIndent ? () => widget.onShift(1) : null),
-                    _mini('Перейменувати', Icons.edit_outlined, widget.onRename),
-                  ])
-                : null,
-          ),
-          // відмітка «виконано» — праворуч, після олівця
+          // відмітка «виконано» — праворуч
           if (!sel)
             Checkbox(
               value: it.done,
