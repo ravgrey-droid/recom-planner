@@ -6,7 +6,7 @@ import '../db.dart';
 
 /// Редагування пунктів текстом: рядок — пункт, 2 пробіли на початку — рівень.
 /// Відмітки «виконано» — окремою колонкою квадратиків ліворуч від тексту (у самому тексті їх немає).
-/// Tab / Shift+Tab — рівень рядка, Ctrl+Пробіл — виконано, Enter — новий пункт того ж рівня, Ctrl+Enter — зберегти.
+/// Tab / Shift+Tab — рівень рядка, Alt+C — виконано, Enter — новий пункт того ж рівня, Ctrl+Enter — зберегти.
 Future<void> showChecklistTextDialog(BuildContext context, Store store, String taskId, String title) async {
   final items = store.itemsOf(taskId);
   final c = _ListController(
@@ -68,7 +68,7 @@ Future<void> showChecklistTextDialog(BuildContext context, Store store, String t
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(
               'Рядок — пункт. 2 пробіли на початку — вкладений пункт, Tab / Shift+Tab — рівень рядка.\n'
-              'Квадратик ліворуч або Ctrl+Пробіл — виконано. Enter — новий пункт, Ctrl+Enter — зберегти.',
+              'Квадратик ліворуч або Alt+C — виконано. Enter — новий пункт, Ctrl+Enter — зберегти.',
               style: Theme.of(ctx).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
@@ -78,9 +78,23 @@ Future<void> showChecklistTextDialog(BuildContext context, Store store, String t
                   const SingleActivator(LogicalKeyboardKey.tab): () => c.shiftLines(1),
                   const SingleActivator(LogicalKeyboardKey.tab, shift: true): () => c.shiftLines(-1),
                   const SingleActivator(LogicalKeyboardKey.enter, control: true): () => save(ctx),
-                  const SingleActivator(LogicalKeyboardKey.space, control: true): c.toggleAtCursor,
                 },
-                child: _Editor(controller: c),
+                // Alt+C — за фізичною клавішею, щоб працювало й на українській розкладці (Alt+С)
+                child: Focus(
+                  canRequestFocus: false,
+                  skipTraversal: true,
+                  onKeyEvent: (node, e) {
+                    if (e is KeyDownEvent &&
+                        e.physicalKey == PhysicalKeyboardKey.keyC &&
+                        HardwareKeyboard.instance.isAltPressed &&
+                        !HardwareKeyboard.instance.isControlPressed) {
+                      c.toggleAtCursor();
+                      return KeyEventResult.handled;
+                    }
+                    return KeyEventResult.ignored;
+                  },
+                  child: _Editor(controller: c),
+                ),
               ),
             ),
           ]),
@@ -281,7 +295,7 @@ class _ListController extends TextEditingController {
     _prevLines = now;
   }
 
-  /// Ctrl+Пробіл: рядок під курсором (або всі рядки виділення) — виконано / не виконано.
+  /// Alt+C: рядок під курсором (або всі рядки виділення) — виконано / не виконано.
   void toggleAtCursor() {
     final t = text;
     final sel = selection.isValid ? selection : TextSelection.collapsed(offset: t.length);
