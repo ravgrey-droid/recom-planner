@@ -6,7 +6,7 @@ import '../db.dart';
 
 /// Редагування пунктів текстом: рядок — пункт, 2 пробіли на початку — рівень.
 /// Відмітки «виконано» — окремою колонкою квадратиків ліворуч від тексту (у самому тексті їх немає).
-/// Tab / Shift+Tab — рівень рядка, Enter — новий пункт того ж рівня, Ctrl+Enter — зберегти.
+/// Tab / Shift+Tab — рівень рядка, Ctrl+Пробіл — виконано, Enter — новий пункт того ж рівня, Ctrl+Enter — зберегти.
 Future<void> showChecklistTextDialog(BuildContext context, Store store, String taskId, String title) async {
   final items = store.itemsOf(taskId);
   final c = _ListController(
@@ -68,7 +68,7 @@ Future<void> showChecklistTextDialog(BuildContext context, Store store, String t
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(
               'Рядок — пункт. 2 пробіли на початку — вкладений пункт, Tab / Shift+Tab — рівень рядка.\n'
-              'Квадратик ліворуч — виконано. Enter — новий пункт, Ctrl+Enter — зберегти.',
+              'Квадратик ліворуч або Ctrl+Пробіл — виконано. Enter — новий пункт, Ctrl+Enter — зберегти.',
               style: Theme.of(ctx).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
@@ -78,6 +78,7 @@ Future<void> showChecklistTextDialog(BuildContext context, Store store, String t
                   const SingleActivator(LogicalKeyboardKey.tab): () => c.shiftLines(1),
                   const SingleActivator(LogicalKeyboardKey.tab, shift: true): () => c.shiftLines(-1),
                   const SingleActivator(LogicalKeyboardKey.enter, control: true): () => save(ctx),
+                  const SingleActivator(LogicalKeyboardKey.space, control: true): c.toggleAtCursor,
                 },
                 child: _Editor(controller: c),
               ),
@@ -280,11 +281,32 @@ class _ListController extends TextEditingController {
     _prevLines = now;
   }
 
+  /// Ctrl+Пробіл: рядок під курсором (або всі рядки виділення) — виконано / не виконано.
+  void toggleAtCursor() {
+    final t = text;
+    final sel = selection.isValid ? selection : TextSelection.collapsed(offset: t.length);
+    final first = '\n'.allMatches(t.substring(0, sel.start)).length;
+    final last = '\n'.allMatches(t.substring(0, sel.end)).length;
+    final lines = t.split('\n');
+    int? head;
+    for (var i = first; i <= last && i < lines.length; i++) {
+      if (lines[i].trim().isNotEmpty) {
+        head = i;
+        break;
+      }
+    }
+    if (head == null) return;
+    final v = !doneAt(head);
+    for (var i = first; i <= last && i < lines.length; i++) {
+      if (lines[i].trim().isNotEmpty) toggle(i, to: v);
+    }
+  }
+
   /// Відмітити / зняти рядок разом із вкладеними; «батько» виконаний, коли виконане все вкладене.
-  void toggle(int i) {
+  void toggle(int i, {bool? to}) {
     final lines = text.split('\n');
     if (i >= lines.length || lines[i].trim().isEmpty) return;
-    final v = !doneAt(i);
+    final v = to ?? !doneAt(i);
     final base = _indent(lines[i]);
     _done[i] = v;
     for (var j = i + 1; j < lines.length; j++) {
